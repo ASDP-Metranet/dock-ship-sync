@@ -1,0 +1,16 @@
+spring:
+  datasource:
+    url: ${SPRING_DATASOURCE_URL}
+    username: ${SPRING_DATASOURCE_USERNAME}
+    password: ${SPRING_DATASOURCE_PASSWORD}
+  jackson:
+    property-naming-strategy: SNAKE_CASE
+jms:
+  jndi:
+    initial-context-factory: ${JMS_JNDI_INITIAL_CONTEXT_FACTORY}
+    provider-url: ${JMS_JNDI_PROVIDER_URL}
+    connection-factory: ${JMS_JNDI_CONNECTION_FACTORY}
+sync:
+  publisher-delay-ms: ${PUBLISHER_DELAY_MS:1000}
+  processing-timeout-seconds: ${PUBLISHER_PROCESSING_TIMEOUT_SECONDS:300}
+  stuck-check-delay-ms: ${PUBLISHER_STUCK_CHECK_DELAY_MS:60000}

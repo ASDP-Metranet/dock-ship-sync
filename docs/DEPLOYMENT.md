@@ -1,0 +1,50 @@
+# Deployment per Pelabuhan
+
+## Cloud
+
+Jalankan satu atau lebih instance `cloud-publisher`. Semua instance membaca tabel `integration_outbox` pada database online dan menerbitkan event ke queue berdasarkan lokasi data:
+
+```text
+branch_id=1, harbor_id=10
+-> FERIZY.DOCK_SHIP.BRANCH.001.HARBOR.010
+```
+
+Perubahan bisnis dan pembuatan outbox harus berada dalam transaksi database yang sama. Dengan demikian data tidak hilang ketika database berhasil diperbarui tetapi EMS sedang tidak tersedia.
+
+## Server lokal
+
+Artefak `local-consumer` sama untuk semua pelabuhan. Yang berbeda hanya konfigurasi setiap server:
+
+```text
+Pelabuhan A: SITE_BRANCH_ID=1, SITE_HARBOR_ID=10, queue=...001...010
+Pelabuhan B: SITE_BRANCH_ID=1, SITE_HARBOR_ID=11, queue=...001...011
+```
+
+Consumer melakukan pemeriksaan ulang `branch_id` dan `harbor_id` di dalam payload. Event untuk pelabuhan lain ditolak dan tidak ditulis ke `dock_ship` lokal. Event yang ditolak (pelabuhan lain, schema tidak didukung, JSON tidak valid) dicatat dengan status `REJECTED` di `integration_inbox`, diteruskan ke `DOCK_SHIP_ERROR_QUEUE` bila diisi, lalu di-acknowledge sehingga tidak dikirim ulang terus-menerus.
+
+## Urutan instalasi
+
+1. Buat queue persistent untuk setiap kombinasi cabang dan pelabuhan di TIBCO EMS.
+2. Jalankan migrasi `integration_outbox` (V1, V2) di database cloud.
+3. Jalankan migrasi `integration_inbox` dan `integration_sync_state` (V1, V2) pada setiap database lokal.
+4. Konfigurasikan JNDI connection factory dan kredensial database melalui environment variable.
+5. Deploy `local-consumer` pada masing-masing server lokal.
+6. Deploy `cloud-publisher`.
+7. Uji satu ID `dock_ship` dan cocokkan seluruh kolom di cloud serta lokal.
+
+## Batasan versi awal
+
+- Arah sinkronisasi hanya cloud ke lokal.
+- Hanya tabel `dock_ship` yang masuk scope.
+- Penghapusan record belum dipropagasikan; event yang tersedia adalah `UPSERT`.
+- Konflik perubahan lokal tidak dikirim kembali ke cloud.
+- Urutan ditentukan oleh `source_updated_at`, lalu `occurred_at` bila sama. Event untuk `dock_ship.id` yang sama diproses bergantian karena baris `integration_sync_state` dikunci. Tetap disarankan menambahkan `sync_version BIGINT` yang selalu naik, karena `occurred_at` bergantung pada jam server publisher.
+- Queue, user EMS, TLS, dan dead-letter queue disiapkan oleh administrator middleware.
+
+## Operasional
+
+- Pantau jumlah outbox dengan status `PENDING`, `RETRY`, dan `PROCESSING`. Baris `PROCESSING` yang melewati `PUBLISHER_PROCESSING_TIMEOUT_SECONDS` (default 300) otomatis dikembalikan ke `RETRY`.
+- Pantau baris `integration_inbox` berstatus `REJECTED` (kolom `error_message`).
+- Pantau dead-letter queue dan kegagalan validasi lokasi.
+- Simpan metrik `event_id`, `dock_ship.id`, queue tujuan, jumlah retry, dan latency.
+- Jangan mencatat password database, kredensial EMS, atau seluruh payload ke log produksi.

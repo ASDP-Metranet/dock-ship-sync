@@ -1,0 +1,392 @@
+# Tatacara Setup — Ferizy Dock Ship Sync
+
+Panduan pemasangan `dock-ship-sync`: sinkronisasi satu arah tabel `Core_ticketing.dock_ship` dari database cloud ke satu database lokal per pelabuhan.
+
+Dokumen pendamping: [`DEPLOYMENT.md`](DEPLOYMENT.md) (ringkas), [`TESTING.md`](TESTING.md) (test otomatis + staging), [`MANUAL-TEST.md`](MANUAL-TEST.md) (tatacara uji manual).
+
+---
+
+## 1. Arsitektur yang dipasang
+
+```text
+Cloud DB (Core_ticketing)
+  dock_ship + integration_outbox
+            │
+            ▼
+     cloud-publisher  ──►  TIBCO EMS
+                              │
+        ┌─────────────────────┼─────────────────────┐
+        ▼                     ▼                     ▼
+  BRANCH.001.HARBOR.010  BRANCH.001.HARBOR.011  BRANCH.00n.HARBOR.0nn
+  local-consumer         local-consumer         local-consumer
+  Local DB 010           Local DB 011           Local DB 0nn
+```
+
+Tiga artefak Maven:
+
+| Modul | Peran | Jumlah instance |
+|---|---|---|
+| `shared-contract` | kontrak event JSON versi 1 (`DockShipEvent`, `DockShipPayload`) | pustaka, tidak dideploy |
+| `cloud-publisher` | klaim `integration_outbox` dan publikasikan ke queue | 1 atau lebih, di sisi cloud |
+| `local-consumer` | validasi pelabuhan, dedup, upsert `dock_ship` lokal | 1 per pelabuhan, artefak sama |
+
+---
+
+## 2. Prasyarat
+
+Versi minimum:
+
+| Komponen | Versi | Catatan |
+|---|---|---|
+| Java | 17 | `pom.xml` menetapkan `java.version=17` |
+| Maven | 3.9+ | atau pakai container bila host tidak punya |
+| MySQL / MariaDB | 8.0+ | cloud dan lokal |
+| Jakarta JMS `ConnectionFactory` | via JNDI | disediakan EMS atau broker lain |
+| TIBCO EMS client (Jakarta) | sesuai standar organisasi | **tidak** disertakan di repo |
+
+Yang disediakan administrator middleware:
+
+- Queue persistent per kombinasi cabang/pelabuhan.
+- User EMS + hak tulis/baca.
+- Redelivery limit dan dead-letter queue.
+- TLS bila diwajibkan.
+
+---
+
+## 3. Nama queue
+
+Dihasilkan `QueueRouter` dengan format:
+
+```text
+FERIZY.DOCK_SHIP.BRANCH.%03d.HARBOR.%03d
+```
+
+`branch_id=1, harbor_id=10` → `FERIZY.DOCK_SHIP.BRANCH.001.HARBOR.010`
+
+Contoh perintah EMS:
+
+```text
+create queue FERIZY.DOCK_SHIP.BRANCH.001.HARBOR.010
+create queue FERIZY.DOCK_SHIP.BRANCH.001.HARBOR.011
+create queue FERIZY.DOCK_SHIP.ERROR.BRANCH.001.HARBOR.010
+create queue FERIZY.DOCK_SHIP.ERROR.BRANCH.001.HARBOR.011
+```
+
+Aturan yang harus dipatuhi:
+
+1. Tidak ada topik/topic. Semua destination adalah **queue** (`pubSubDomain=false`).
+2. Padding `%03d` tidak dinormalisasi. `BRANCH.1` dan `BRANCH.001` adalah dua queue berbeda.
+3. Nilai `DOCK_SHIP_QUEUE` di consumer **harus identik** dengan output router. Salah satu karakter berbeda → consumer diam, tanpa error.
+4. `branch_id`/`harbor_id` null membuat publisher gagal routing (`IllegalArgumentException`).
+
+---
+
+## 4. Variabel lingkungan
+
+### 4.1 cloud-publisher
+
+| Variabel | Wajib | Default | Sumber di `application.yml` |
+|---|---|---|---|
+| `SPRING_DATASOURCE_URL` | ya | — | `spring.datasource.url` |
+| `SPRING_DATASOURCE_USERNAME` | ya | — | `spring.datasource.username` |
+| `SPRING_DATASOURCE_PASSWORD` | ya | — | `spring.datasource.password` |
+| `JMS_JNDI_INITIAL_CONTEXT_FACTORY` | ya | — | `jms.jndi.initial-context-factory` |
+| `JMS_JNDI_PROVIDER_URL` | ya | — | `jms.jndi.provider-url` |
+| `JMS_JNDI_CONNECTION_FACTORY` | ya | — | `jms.jndi.connection-factory` |
+| `PUBLISHER_DELAY_MS` | tidak | `1000` | `sync.publisher-delay-ms` |
+| `PUBLISHER_PROCESSING_TIMEOUT_SECONDS` | tidak | `300` | `sync.processing-timeout-seconds` |
+| `PUBLISHER_STUCK_CHECK_DELAY_MS` | tidak | `60000` | `sync.stuck-check-delay-ms` |
+
+### 4.2 local-consumer
+
+| Variabel | Wajib | Default | Sumber di `application.yml` |
+|---|---|---|---|
+| `SITE_BRANCH_ID` | ya | — | `site.branch-id` |
+| `SITE_HARBOR_ID` | ya | — | `site.harbor-id` |
+| `DOCK_SHIP_QUEUE` | ya | — | `sync.queue` |
+| `DOCK_SHIP_ERROR_QUEUE` | tidak | kosong | `sync.error-queue` |
+| `DOCK_SHIP_LISTENER_CONCURRENCY` | tidak | `1-4` | `sync.listener-concurrency` |
+| `SPRING_DATASOURCE_*` | ya | — | sama seperti publisher |
+| `JMS_JNDI_*` | ya | — | sama seperti publisher |
+
+Tanpa default berarti aplikasi gagal start bila variabel tidak ada. `SITE_*` dan `DOCK_SHIP_QUEUE` termasuk kategori ini.
+
+---
+
+## 5. Setup database
+
+### 5.1 Cloud
+
+```bash
+# ganti nilai koneksi sesuai lingkungan: -h, -u, -p, dan nama database
+mysql -h <db-cloud> -u <user> -p Core_ticketing \
+  < cloud-publisher/src/main/resources/db/migration/V1__create_integration_outbox.sql
+mysql -h <db-cloud> -u <user> -p Core_ticketing \
+  < cloud-publisher/src/main/resources/db/migration/V2__add_outbox_processing_started_at.sql
+```
+
+Tabel yang terbentuk: `integration_outbox` dengan indeks `idx_outbox_publish(status, next_attempt_at, created_at)` dan `idx_outbox_processing(status, processing_started_at)`.
+
+Tabel `dock_ship` **tidak** dibuat repo ini — sudah ada di `Core_ticketing` produksi.
+
+### 5.2 Setiap pelabuhan
+
+```bash
+mysql -h <db-lokal> -u <user> -p Core_ticketing \
+  < local-consumer/src/main/resources/db/migration/V1__create_integration_inbox.sql
+mysql -h <db-lokal> -u <user> -p Core_ticketing \
+  < local-consumer/src/main/resources/db/migration/V2__add_sync_state_and_inbox_error.sql
+```
+
+Tabel yang terbentuk: `integration_inbox` (PK `event_id`), `integration_sync_state` (PK `aggregate_id`), plus kolom `error_message VARCHAR(500)`.
+
+Urutan wajib: V1 lalu V2, karena V2 menambah `processing_started_at` (cloud) dan `integration_sync_state` + `error_message` (lokal).
+
+### 5.3 Catatan DDL `dock_ship`
+
+Repo hanya memuat `src/test/resources/test-dock-ship-schema.sql` yang bersifat **perkiraan**. Tipe kolom memengaruhi `DockShipRowMapper` (mis. `TINYINT(1)` vs `BIT(1)`, `INT UNSIGNED`). Sebelum uji serius, ganti dengan DDL produksi di kedua modul agar test mencerminkan kenyataan.
+
+---
+
+## 6. Build
+
+### 6.1 Host dengan JDK 17 + Maven
+
+```bash
+mvn clean verify
+```
+
+Hasil: `cloud-publisher/target/cloud-publisher-0.1.0-SNAPSHOT.jar`, `local-consumer/target/local-consumer-0.1.0-SNAPSHOT.jar`.
+
+`verify` menjalankan 28 test termasuk integrasi Testcontainers (butuh Docker).
+
+Hanya build tanpa test:
+
+```bash
+mvn -B -DskipTests package
+```
+
+### 6.2 Host tanpa JDK 17 / Maven (Windows)
+
+PowerShell:
+
+```powershell
+docker run --rm -v //var/run/docker.sock:/var/run/docker.sock `
+  -e TESTCONTAINERS_HOST_OVERRIDE=host.docker.internal `
+  -v "${PWD}:/workspace" -v "$env:USERPROFILE\.m2\repository:/root/.m2/repository" `
+  -w /workspace maven:3.9.9-eclipse-temurin-17 mvn -B clean verify
+```
+
+Git Bash / `sh`:
+
+```bash
+export MSYS_NO_PATHCONV=1
+docker run --rm -v //var/run/docker.sock:/var/run/docker.sock \
+  -e TESTCONTAINERS_HOST_OVERRIDE=host.docker.internal \
+  -v "$(cygpath -w "$PWD")":/workspace \
+  -v "$(cygpath -w "$HOME/.m2/repository")":/root/.m2/repository \
+  -w /workspace maven:3.9.9-eclipse-temurin-17 mvn -B clean verify
+```
+
+---
+
+## 7. Deploy di cloud
+
+1. Salin JAR `cloud-publisher-0.1.0-SNAPSHOT.jar` ke server cloud.
+2. Set seluruh variabel bagian 4.1.
+3. Jalankan:
+
+```bash
+java -jar cloud-publisher-0.1.0-SNAPSHOT.jar
+```
+
+4. Cek log: tidak ada exception saat start; scheduler aktif (log publish tiap `PUBLISHER_DELAY_MS`).
+5. Pastikan aplikasi bisnis memanggil `DockShipOutboxService.enqueueCurrentState(...)` di transaksi yang sama (lihat bagian 9). Tanpa langkah ini tidak ada event sama sekali.
+
+---
+
+## 8. Deploy di server pelabuhan
+
+1. Salin JAR `local-consumer-0.1.0-SNAPSHOT.jar`.
+2. Siapkan folder `lib/` berisi JAR client TIBCO EMS versi Jakarta.
+3. Set variabel bagian 4.2 dengan nilai pelabuhan tersebut, mis. pelabuhan 010:
+
+```text
+SITE_BRANCH_ID=1
+SITE_HARBOR_ID=10
+DOCK_SHIP_QUEUE=FERIZY.DOCK_SHIP.BRANCH.001.HARBOR.010
+DOCK_SHIP_ERROR_QUEUE=FERIZY.DOCK_SHIP.ERROR.BRANCH.001.HARBOR.010
+```
+
+4. Jalankan dengan `PropertiesLauncher` agar `lib/` masuk classpath:
+
+```bash
+java -Dloader.path=lib/ -cp local-consumer-0.1.0-SNAPSHOT.jar \
+  org.springframework.boot.loader.launch.PropertiesLauncher
+```
+
+5. Cek log: `Started LocalConsumerApplication` tanpa error, listener terhubung ke queue.
+
+Artefak identik untuk semua pelabuhan; hanya variabel yang berbeda.
+
+---
+
+## 9. Integrasi ke aplikasi online
+
+Perubahan bisnis dan pembuatan outbox **wajib** satu transaksi. Jika tidak, data bisa berubah tanpa event.
+
+```java
+@Transactional
+public void updateDockShip(DockShipCommand command) {
+    dockShipBusinessRepository.update(command);
+    dockShipOutboxService.enqueueCurrentState(command.id(), DockShipEventType.UPSERT);
+}
+```
+
+Yang dilakukan `enqueueCurrentState`:
+
+1. Membaca baris `dock_ship` terkini (snapshot penuh, bukan delta).
+2. Membuat `event_id` UUID, `occurred_at=now()` (mikrodetik), `source_updated_at=dock_ship.updated_at` (detik).
+3. Menyisipkan `integration_outbox` status `PENDING`, `next_attempt_at=NOW()`.
+
+Server lokal **tidak boleh** query database cloud.
+
+---
+
+## 10. Verifikasi pasca-setup
+
+Cloud:
+
+```sql
+SELECT event_id, aggregate_id, destination_queue, status, retry_count, last_error,
+       created_at, published_at
+FROM integration_outbox ORDER BY created_at DESC LIMIT 20;
+```
+
+Lokal:
+
+```sql
+SELECT event_id, aggregate_id, status, error_message, processed_at
+FROM integration_inbox ORDER BY processed_at DESC LIMIT 20;
+
+SELECT * FROM integration_sync_state WHERE aggregate_id = '<id>';
+```
+
+Bandingkan isi baris cloud vs lokal:
+
+```sql
+SELECT MD5(CONCAT_WS('|', id,branch_id,harbor_id,route_id,ship_id,dock_id,dock_price,ship_grt,bea_call,bea_sandar,bea_kepil,
+  gs_shift,gs_regu,gs_rekap,dock_time,created_at,pend_hewan,pend_curah,pend_pos,updated_at,id_pkk,approved_by_operator,
+  manifest_approved_at,manifest_document_url,approve_manifest,tootlip)) AS checksum
+FROM dock_ship WHERE id = '<id>';
+```
+
+Kriteria setup berhasil:
+
+| Cek | Nilai benar |
+|---|---|
+| outbox setelah perubahan | `PUBLISHED`, `last_error` NULL |
+| inbox pelabuhan tujuan | 1 baris `SUCCESS` per event |
+| inbox pelabuhan lain | tidak ada baris |
+| `integration_sync_state` | `last_event_id`, `source_updated_at`, `occurred_at`, `applied_at` terisi |
+| checksum | cloud = lokal |
+
+---
+
+## 11. Setup lingkungan lokal tanpa TIBCO
+
+Untuk pengembangan dan uji cepat. Broker: ActiveMQ Artemis (Jakarta JMS lewat JNDI, pengganti EMS).
+
+```bash
+# infrastruktur
+docker run -d --name dss-mysql-cloud -e MYSQL_ROOT_PASSWORD=pw \
+  -e MYSQL_DATABASE=Core_ticketing -p 3307:3306 mysql:8.0
+docker run -d --name dss-mysql-local -e MYSQL_ROOT_PASSWORD=pw \
+  -e MYSQL_DATABASE=Core_ticketing -p 3308:3306 mysql:8.0
+docker run -d --name dss-artemis -e ANONYMOUS_LOGIN=true \
+  -p 61616:61616 apache/activemq-artemis:2.31.2
+
+# migrasi (tanpa warning diabaikan tidak masalah)
+docker exec -i dss-mysql-cloud mysql -uroot -ppw Core_ticketing \
+  < cloud-publisher/src/test/resources/test-dock-ship-schema.sql
+docker exec -i dss-mysql-cloud mysql -uroot -ppw Core_ticketing \
+  < cloud-publisher/src/main/resources/db/migration/V1__create_integration_outbox.sql
+docker exec -i dss-mysql-cloud mysql -uroot -ppw Core_ticketing \
+  < cloud-publisher/src/main/resources/db/migration/V2__add_outbox_processing_started_at.sql
+
+docker exec -i dss-mysql-local mysql -uroot -ppw Core_ticketing \
+  < local-consumer/src/test/resources/test-dock-ship-schema.sql
+docker exec -i dss-mysql-local mysql -uroot -ppw Core_ticketing \
+  < local-consumer/src/main/resources/db/migration/V1__create_integration_inbox.sql
+docker exec -i dss-mysql-local mysql -uroot -ppw Core_ticketing \
+  < local-consumer/src/main/resources/db/migration/V2__add_sync_state_and_inbox_error.sql
+```
+
+Jalankan aplikasi:
+
+```bash
+docker run -d --name dss-apps \
+  -v //var/run/docker.sock:/var/run/docker.sock \
+  -v "$(cygpath -w "$PWD")":/workspace \
+  -v "$(cygpath -w "$HOME/.m2/repository")":/root/.m2/repository \
+  -w /workspace maven:3.9.9-eclipse-temurin-17 \
+  bash -c "bash .e2e/run-app.sh consumer > /workspace/.e2e/log/consumer.log 2>&1 & \
+           bash .e2e/run-app.sh publisher > /workspace/.e2e/log/publisher.log 2>&1 & wait"
+```
+
+Nilai JNDI untuk Artemis:
+
+```text
+JMS_JNDI_INITIAL_CONTEXT_FACTORY=org.apache.activemq.artemis.jndi.ActiveMQInitialContextFactory
+JMS_JNDI_PROVIDER_URL=tcp://host.docker.internal:61616
+JMS_JNDI_CONNECTION_FACTORY=ConnectionFactory
+```
+
+Harness siap pakai:
+
+```bash
+sh .e2e/up.sh     # seluruh rantai + skenario
+sh .e2e/down.sh   # bersihkan
+```
+
+---
+
+## 12. Troubleshooting
+
+### 12.1 Windows
+
+| Gejala | Penyebab | Solusi |
+|---|---|---|
+| `execvpe(/bin/bash) failed` | `bash` di PATH = `C:\WINDOWS\system32\bash.exe` (WSL) | jalankan skrip dengan `sh` |
+| `working directory 'C:/Program Files/Git/workspace' invalid` | MSYS mengubah `/workspace` | `export MSYS_NO_PATHCONV=1`, pakai `cygpath -w` |
+| `Access denied for user 'root'` saat migrasi | `mysqladmin ping` lolos sebelum user siap | tunggu `SELECT 1` berhasil, bukan `ping` |
+| `Unable to find a suitable main class` | `spring-boot:run` dipanggil dari POM induk | `cd` ke `cloud-publisher/` atau `local-consumer/` |
+| Build gagal `offline mode` | plugin belum ada di `~/.m2` | jalankan `mvn -B -DskipTests install` sekali tanpa `-o` |
+
+### 12.2 Aplikasi
+
+| Gejala | Kemungkinan sebab | Cek |
+|---|---|---|
+| Consumer tidak menerima apa pun | nama queue beda satu karakter | bandingkan `DOCK_SHIP_QUEUE` dengan `destination_queue` |
+| Inbox penuh `REJECTED` pelabuhan lain | `SITE_HARBOR_ID`/`SITE_BRANCH_ID` salah | `error_message` di inbox |
+| Outbox tetap `PENDING` | publisher mati, atau `next_attempt_at` di masa depan | log publisher, kolom `last_error` |
+| Outbox `RETRY` terus | broker tidak terjangkau / queue tidak ada | `last_error`, status EMS |
+| Outbox tertahan `PROCESSING` | publisher mati setelah klaim | tunggu `PUBLISHER_PROCESSING_TIMEOUT_SECONDS`, lalu `RETRY` otomatis |
+| Data lokal tidak berubah | event lebih tua (`IGNORED_OLD_EVENT`) | `integration_sync_state` vs `source_updated_at` event |
+| `id_pkk` hilang | bukan penyebab umum: kolom ini dilindungi `COALESCE` | pastikan DDL lokal punya kolom tersebut |
+
+### 12.3 Log
+
+Jangan mencatat password database, kredensial EMS, atau payload penuh di log produksi.
+
+---
+
+## 13. Batasan versi ini
+
+- Sinkronisasi hanya cloud → lokal.
+- Hanya tabel `dock_ship`.
+- Belum ada propagasi `DELETE`; hanya `UPSERT`.
+- Konflik perubahan lokal tidak dikirim kembali ke cloud.
+- Urutan memakai `source_updated_at` lalu `occurred_at`; bergantung jam publisher. `sync_version BIGINT` monotonik masih disarankan.
+- `id_pkk`, `approved_by_operator`, `manifest_approved_at`, `manifest_document_url` terlindungi dari penimpaan `NULL`.
+- Nama kolom fisik `tootlip` dipertahankan apa adanya.

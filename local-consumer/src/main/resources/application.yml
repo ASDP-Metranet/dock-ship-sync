@@ -1,0 +1,20 @@
+spring:
+  datasource:
+    url: ${SPRING_DATASOURCE_URL}
+    username: ${SPRING_DATASOURCE_USERNAME}
+    password: ${SPRING_DATASOURCE_PASSWORD}
+  jackson:
+    property-naming-strategy: SNAKE_CASE
+site:
+  branch-id: ${SITE_BRANCH_ID}
+  harbor-id: ${SITE_HARBOR_ID}
+sync:
+  queue: ${DOCK_SHIP_QUEUE}
+  # Opsional. Kosong = event yang ditolak hanya dicatat di integration_inbox dan log.
+  error-queue: ${DOCK_SHIP_ERROR_QUEUE:}
+  listener-concurrency: ${DOCK_SHIP_LISTENER_CONCURRENCY:1-4}
+jms:
+  jndi:
+    initial-context-factory: ${JMS_JNDI_INITIAL_CONTEXT_FACTORY}
+    provider-url: ${JMS_JNDI_PROVIDER_URL}
+    connection-factory: ${JMS_JNDI_CONNECTION_FACTORY}
