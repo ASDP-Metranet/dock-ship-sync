@@ -1,0 +1,36 @@
+name: Mirror dev to GitLab
+
+on:
+  push:
+    branches:
+      - dev
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mirror-dev-to-gitlab
+  cancel-in-progress: true
+
+jobs:
+  mirror:
+    name: Push dev branch to GitLab
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out repository history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Push dev to GitLab
+        env:
+          GITLAB_TOKEN: ${{ secrets.GITLAB_TOKEN }}
+        run: |
+          if [ -z "$GITLAB_TOKEN" ]; then
+            echo "GitHub secret GITLAB_TOKEN is not configured."
+            exit 1
+          fi
+
+          git remote add gitlab "https://oauth2:${GITLAB_TOKEN}@gitlab.com/asdp2132340/dock-ship-sync.git"
+          git push gitlab HEAD:refs/heads/dev
