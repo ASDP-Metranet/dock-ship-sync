@@ -76,7 +76,7 @@ Aturan yang harus dipatuhi:
 
 1. Tidak ada topik/topic. Semua destination adalah **queue** (`pubSubDomain=false`).
 2. Padding `%03d` tidak dinormalisasi. `BRANCH.1` dan `BRANCH.001` adalah dua queue berbeda.
-3. Nilai `DOCK_SHIP_QUEUE` di consumer **harus identik** dengan output router. Salah satu karakter berbeda → consumer diam, tanpa error.
+3. Consumer membentuk nama queue utama dari `SITE_BRANCH_ID` dan `SITE_HARBOR_ID` dengan aturan yang sama; `DOCK_SHIP_QUEUE` tidak perlu dikonfigurasi.
 4. `branch_id`/`harbor_id` null membuat publisher gagal routing (`IllegalArgumentException`).
 
 ---
@@ -103,13 +103,13 @@ Aturan yang harus dipatuhi:
 |---|---|---|---|
 | `SITE_BRANCH_ID` | ya | — | `site.branch-id` |
 | `SITE_HARBOR_ID` | ya | — | `site.harbor-id` |
-| `DOCK_SHIP_QUEUE` | ya | — | `sync.queue` |
+| Queue utama | otomatis | `FERIZY.DOCK_SHIP.BRANCH.%03d.HARBOR.%03d` dari `SITE_BRANCH_ID` dan `SITE_HARBOR_ID` | bean `dockShipQueueName` |
 | `DOCK_SHIP_ERROR_QUEUE` | tidak | kosong | `sync.error-queue` |
 | `DOCK_SHIP_LISTENER_CONCURRENCY` | tidak | `1-4` | `sync.listener-concurrency` |
 | `SPRING_DATASOURCE_*` | ya | — | sama seperti publisher |
 | `JMS_JNDI_*` | ya | — | sama seperti publisher |
 
-Tanpa default berarti aplikasi gagal start bila variabel tidak ada. `SITE_*` dan `DOCK_SHIP_QUEUE` termasuk kategori ini.
+Tanpa default berarti aplikasi gagal start bila variabel tidak ada. `SITE_*` termasuk kategori ini.
 
 ---
 
@@ -214,7 +214,7 @@ java -jar cloud-publisher-0.1.0-SNAPSHOT.jar
 ```text
 SITE_BRANCH_ID=1
 SITE_HARBOR_ID=10
-DOCK_SHIP_QUEUE=FERIZY.DOCK_SHIP.BRANCH.001.HARBOR.010
+# Queue utama otomatis menjadi FERIZY.DOCK_SHIP.BRANCH.001.HARBOR.010
 DOCK_SHIP_ERROR_QUEUE=FERIZY.DOCK_SHIP.ERROR.BRANCH.001.HARBOR.010
 ```
 
@@ -367,7 +367,7 @@ sh .e2e/down.sh   # bersihkan
 
 | Gejala | Kemungkinan sebab | Cek |
 |---|---|---|
-| Consumer tidak menerima apa pun | nama queue beda satu karakter | bandingkan `DOCK_SHIP_QUEUE` dengan `destination_queue` |
+| Consumer tidak menerima apa pun | queue untuk kombinasi site belum tersedia di broker | pastikan queue hasil format `SITE_BRANCH_ID`/`SITE_HARBOR_ID` sama dengan `destination_queue` |
 | Inbox penuh `REJECTED` pelabuhan lain | `SITE_HARBOR_ID`/`SITE_BRANCH_ID` salah | `error_message` di inbox |
 | Outbox tetap `PENDING` | publisher mati, atau `next_attempt_at` di masa depan | log publisher, kolom `last_error` |
 | Outbox `RETRY` terus | broker tidak terjangkau / queue tidak ada | `last_error`, status EMS |

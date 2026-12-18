@@ -18,7 +18,7 @@ public class DockShipListener {
         this.rejected = rejected;
     }
 
-    @JmsListener(destination = "${sync.queue}")
+    @JmsListener(destination = "#{@dockShipQueueName}")
     public void receive(String payload) {
         DockShipEvent event;
         try {

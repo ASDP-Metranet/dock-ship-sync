@@ -9,7 +9,6 @@ site:
   branch-id: ${SITE_BRANCH_ID}
   harbor-id: ${SITE_HARBOR_ID}
 sync:
-  queue: ${DOCK_SHIP_QUEUE}
   # Opsional. Kosong = event yang ditolak hanya dicatat di integration_inbox dan log.
   error-queue: ${DOCK_SHIP_ERROR_QUEUE:}
   listener-concurrency: ${DOCK_SHIP_LISTENER_CONCURRENCY:1-4}

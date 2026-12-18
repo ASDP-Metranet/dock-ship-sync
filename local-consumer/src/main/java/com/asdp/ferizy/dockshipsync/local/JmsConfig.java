@@ -1,4 +1,5 @@
 package com.asdp.ferizy.dockshipsync.local;
+import com.asdp.ferizy.dockshipsync.contract.DockShipQueueName;
 
 import jakarta.jms.ConnectionFactory;
 import java.util.Hashtable;
@@ -12,6 +13,11 @@ import org.springframework.jms.core.JmsTemplate;
 
 @Configuration
 public class JmsConfig {
+    @Bean
+    String dockShipQueueName(SiteProperties site) {
+        return DockShipQueueName.from(site.branchId(), site.harborId());
+    }
+
     @Bean
     ConnectionFactory connectionFactory(@Value("${jms.jndi.initial-context-factory}") String factory,
                                         @Value("${jms.jndi.provider-url}") String url,

@@ -61,7 +61,6 @@ class LocalConsumerIntegrationTest {
                 + "classpath:db/migration/V2__add_sync_state_and_inbox_error.sql");
         r.add("site.branch-id", () -> "1");
         r.add("site.harbor-id", () -> "10");
-        r.add("sync.queue", () -> QUEUE);
         r.add("sync.error-queue", () -> ERROR_QUEUE);
         r.add("sync.listener-concurrency", () -> "4-4");
         r.add("jms.jndi.initial-context-factory", () -> "org.apache.activemq.artemis.jndi.ActiveMQInitialContextFactory");

@@ -78,7 +78,7 @@ Panduan lengkap: [`docs/SETUP.md`](docs/SETUP.md) (tatacara setup end-to-end) da
 ```text
 SITE_BRANCH_ID=1
 SITE_HARBOR_ID=10
-DOCK_SHIP_QUEUE=FERIZY.DOCK_SHIP.BRANCH.001.HARBOR.010
+# Queue utama otomatis menjadi FERIZY.DOCK_SHIP.BRANCH.001.HARBOR.010
 DOCK_SHIP_ERROR_QUEUE=FERIZY.DOCK_SHIP.ERROR.BRANCH.001.HARBOR.010   # optional
 SPRING_DATASOURCE_URL=jdbc:mysql://localhost:3306/Core_ticketing
 SPRING_DATASOURCE_USERNAME=...
