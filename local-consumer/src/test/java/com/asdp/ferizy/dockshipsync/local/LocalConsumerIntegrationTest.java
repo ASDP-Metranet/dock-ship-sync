@@ -177,6 +177,38 @@ class LocalConsumerIntegrationTest {
     }
 
     @Test
+    void manifestDocumentUrlApproveManifestAndTootlipAreSynchronized() throws Exception {
+        String id = uniqueId();
+        DockShipPayload first = new DockShipPayload(
+                id, 1, 10, BigInteger.valueOf(1001), 25, 4, new BigDecimal("1250000.00"),
+                new BigDecimal("850.50"), 1, new BigDecimal("425000.00"), 0, "1", "A", null, T0, T0.minusHours(1),
+                null, null, null, T0, null, null, T0.plusMinutes(1),
+                "https://files.example/manifest-1.pdf", Boolean.TRUE, Boolean.TRUE);
+        DockShipEvent firstEvent = event(first, T0.plusSeconds(1));
+        send(firstEvent);
+        awaitInbox(firstEvent.eventId(), "SUCCESS");
+
+        Map<String, Object> inserted = row(id);
+        assertThat(inserted.get("manifest_document_url")).isEqualTo("https://files.example/manifest-1.pdf");
+        assertThat(inserted.get("approve_manifest")).isIn(1, true);
+        assertThat(inserted.get("tootlip")).isIn(1, true);
+
+        DockShipPayload second = new DockShipPayload(
+                id, 1, 10, BigInteger.valueOf(1001), 25, 4, new BigDecimal("1250000.00"),
+                new BigDecimal("850.50"), 1, new BigDecimal("425000.00"), 0, "1", "B", null, T0, T0.minusHours(1),
+                null, null, null, T0.plusMinutes(2), null, null, T0.plusMinutes(3),
+                "https://files.example/manifest-2.pdf", Boolean.FALSE, Boolean.FALSE);
+        DockShipEvent secondEvent = event(second, T0.plusMinutes(2));
+        send(secondEvent);
+        awaitInbox(secondEvent.eventId(), "SUCCESS");
+
+        Map<String, Object> updated = row(id);
+        assertThat(updated.get("manifest_document_url")).isEqualTo("https://files.example/manifest-2.pdf");
+        assertThat(updated.get("approve_manifest")).isIn(0, false);
+        assertThat(updated.get("tootlip")).isIn(0, false);
+    }
+
+    @Test
     void eventForOtherHarborIsRejectedAndForwardedToErrorQueue() throws Exception {
         String id = uniqueId();
         DockShipEvent e = event(payload(id, 11, T0, "A", null), T0);
