@@ -30,7 +30,7 @@ Publisher and consumer are separate deployable applications. Every harbor deploy
 - A Jakarta JMS-compatible connection factory supplied through JNDI
 - TIBCO EMS Jakarta client libraries in the deployment environment
 
-The repository intentionally does not commit proprietary TIBCO EMS JAR files. In production, expose the vendor `ConnectionFactory` through JNDI. The application only depends on standard Jakarta JMS APIs.
+The repository intentionally does not commit proprietary TIBCO EMS JAR files. In production, expose the vendor `ConnectionFactory` through JNDI and run both `cloud-publisher` and `local-consumer` with `PropertiesLauncher` pointing `-Dloader.path=lib/` to a directory containing the TIBCO EMS Jakarta client JARs. The application only depends on standard Jakarta JMS APIs.
 
 ## Build
 

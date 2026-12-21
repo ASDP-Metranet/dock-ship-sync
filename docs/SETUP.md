@@ -220,15 +220,17 @@ docker run --rm -v //var/run/docker.sock:/var/run/docker.sock \
 ## 7. Deploy di cloud
 
 1. Salin JAR `cloud-publisher-0.1.0-SNAPSHOT.jar` ke server cloud.
-2. Set seluruh variabel bagian 4.1.
-3. Jalankan:
+2. Siapkan folder `lib/` berisi JAR client TIBCO EMS versi Jakarta (tidak disertakan di dalam JAR aplikasi).
+3. Set seluruh variabel bagian 4.1.
+4. Jalankan dengan `PropertiesLauncher` agar `lib/` masuk classpath (sama seperti `local-consumer`):
 
 ```bash
-java -jar cloud-publisher-0.1.0-SNAPSHOT.jar
+java -Dloader.path=lib/ -cp cloud-publisher-0.1.0-SNAPSHOT.jar \
+  org.springframework.boot.loader.launch.PropertiesLauncher
 ```
 
-4. Cek log: tidak ada exception saat start; scheduler aktif (log publish tiap `PUBLISHER_DELAY_MS`).
-5. Pastikan aplikasi bisnis memanggil `DockShipOutboxService.enqueueCurrentState(...)` di transaksi yang sama (lihat bagian 9). Tanpa langkah ini tidak ada event sama sekali.
+5. Cek log: `Started CloudPublisherApplication` tanpa exception; scheduler poller (`POLLER_DELAY_MS`) dan publisher (`PUBLISHER_DELAY_MS`) aktif.
+6. Pastikan `dock_ship.updated_at` selalu diperbarui pada setiap perubahan data (lihat bagian 9). Aplikasi bisnis juga boleh memanggil `DockShipOutboxService.enqueueCurrentState(...)` di transaksi yang sama untuk push instan.
 
 ---
 

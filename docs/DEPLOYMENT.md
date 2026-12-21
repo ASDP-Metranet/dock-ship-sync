@@ -29,7 +29,7 @@ Consumer melakukan pemeriksaan ulang `branch_id` dan `harbor_id` di dalam payloa
 3. Jalankan migrasi `integration_inbox` dan `integration_sync_state` (V1, V2) pada setiap database lokal.
 4. Konfigurasikan JNDI connection factory dan kredensial database melalui environment variable.
 5. Deploy `local-consumer` pada masing-masing server lokal.
-6. Deploy `cloud-publisher`.
+6. Deploy `cloud-publisher` dengan folder `lib/` berisi JAR client TIBCO EMS versi Jakarta menggunakan `PropertiesLauncher` (`java -Dloader.path=lib/ -cp cloud-publisher-0.1.0-SNAPSHOT.jar org.springframework.boot.loader.launch.PropertiesLauncher`).
 7. Jalankan resync untuk pelabuhan baru setelah consumer-nya aktif agar data historis `dock_ship` terkirim ke DB lokal.
 8. Uji satu ID `dock_ship` dan cocokkan seluruh kolom di cloud serta lokal.
 
