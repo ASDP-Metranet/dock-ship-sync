@@ -198,6 +198,10 @@ docker exec -i dss-mysql-cloud mysql -uroot -ppw Core_ticketing \
   < cloud-publisher/src/main/resources/db/migration/V1__create_integration_outbox.sql
 docker exec -i dss-mysql-cloud mysql -uroot -ppw Core_ticketing \
   < cloud-publisher/src/main/resources/db/migration/V2__add_outbox_processing_started_at.sql
+docker exec -i dss-mysql-cloud mysql -uroot -ppw Core_ticketing \
+  < cloud-publisher/src/main/resources/db/migration/V3__create_integration_poll_checkpoint.sql
+docker exec -i dss-mysql-cloud mysql -uroot -ppw Core_ticketing \
+  < cloud-publisher/src/main/resources/db/migration/V4__add_dock_ship_updated_at_index.sql
 
 # lokal
 docker exec -i dss-mysql-local mysql -uroot -ppw Core_ticketing \
@@ -212,7 +216,7 @@ Verifikasi tabel:
 
 ```bash
 docker exec dss-mysql-cloud mysql -uroot -ppw Core_ticketing -e "SHOW TABLES;"
-# dock_ship, integration_outbox
+# dock_ship, integration_outbox, integration_poll_checkpoint
 
 docker exec dss-mysql-local mysql -uroot -ppw Core_ticketing -e "SHOW TABLES;"
 # dock_ship, integration_inbox, integration_sync_state
@@ -544,7 +548,8 @@ Nilai `JMS_JNDI_CONNECTION_FACTORY` harus sesuai nama objek yang didaftarkan adm
 Publisher:
 
 ```bash
-java -jar cloud-publisher-0.1.0-SNAPSHOT.jar
+java -Dloader.path=lib/ -cp cloud-publisher-0.1.0-SNAPSHOT.jar \
+  org.springframework.boot.loader.launch.PropertiesLauncher
 ```
 
 Consumer tiap pelabuhan:

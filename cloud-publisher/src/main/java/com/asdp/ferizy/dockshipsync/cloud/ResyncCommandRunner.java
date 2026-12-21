@@ -44,7 +44,11 @@ public class ResyncCommandRunner implements ApplicationRunner {
 
     @Override
     public void run(ApplicationArguments args) {
-        int code = 0;
+        int exitCode = execute();
+        System.exit(SpringApplication.exit(context, () -> exitCode));
+    }
+
+    int execute() {
         try {
             ResyncRequest request = new ResyncRequest(
                     blankToNull(dockShipId),
@@ -53,12 +57,11 @@ public class ResyncCommandRunner implements ApplicationRunner {
                     parseDateTime(updatedSinceRaw));
             int count = resyncService.resync(request);
             log.info("Resync selesai: {} event dibuat", count);
+            return 0;
         } catch (Exception e) {
             log.error("Resync gagal: {}", e.getMessage(), e);
-            code = 1;
+            return 1;
         }
-        int exitCode = code;
-        System.exit(SpringApplication.exit(context, () -> exitCode));
     }
 
     private static String blankToNull(String value) {

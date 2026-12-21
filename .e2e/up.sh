@@ -62,12 +62,14 @@ say "3/6 migrasi database"
 apply dss-mysql-cloud \
   cloud-publisher/src/test/resources/test-dock-ship-schema.sql \
   cloud-publisher/src/main/resources/db/migration/V1__create_integration_outbox.sql \
-  cloud-publisher/src/main/resources/db/migration/V2__add_outbox_processing_started_at.sql
+  cloud-publisher/src/main/resources/db/migration/V2__add_outbox_processing_started_at.sql \
+  cloud-publisher/src/main/resources/db/migration/V3__create_integration_poll_checkpoint.sql \
+  cloud-publisher/src/main/resources/db/migration/V4__add_dock_ship_updated_at_index.sql
 apply dss-mysql-local \
   local-consumer/src/test/resources/test-dock-ship-schema.sql \
   local-consumer/src/main/resources/db/migration/V1__create_integration_inbox.sql \
   local-consumer/src/main/resources/db/migration/V2__add_sync_state_and_inbox_error.sql
-echo "tabel dock_ship + integration_outbox + integration_inbox + integration_sync_state"
+echo "tabel dock_ship + integration_outbox + integration_poll_checkpoint + integration_inbox + integration_sync_state"
 
 say "4/6 jalankan local-consumer + cloud-publisher"
 mkdir -p .e2e/log && rm -f .e2e/log/*.log

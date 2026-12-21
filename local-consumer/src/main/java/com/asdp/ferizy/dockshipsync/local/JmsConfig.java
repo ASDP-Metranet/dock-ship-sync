@@ -3,6 +3,7 @@ package com.asdp.ferizy.dockshipsync.local;
 import com.asdp.ferizy.dockshipsync.contract.DockShipQueueName;
 import com.asdp.ferizy.dockshipsync.contract.JndiEnvironment;
 import jakarta.jms.ConnectionFactory;
+import javax.naming.Context;
 import javax.naming.InitialContext;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
@@ -26,8 +27,17 @@ public class JmsConfig {
                                         @Value("${jms.password:}") String password,
                                         @Value("${jms.jndi.extra-properties-file:}") String extraPropertiesFile) throws Exception {
         var env = JndiEnvironment.build(factory, url, username, password, extraPropertiesFile);
-        ConnectionFactory target = (ConnectionFactory) new InitialContext(env).lookup(name);
-        return withCredentials(target, username, password);
+        return lookupConnectionFactory(new InitialContext(env), name, username, password);
+    }
+
+    static ConnectionFactory lookupConnectionFactory(
+            Context ctx, String connectionFactoryName, String username, String password) throws Exception {
+        try {
+            ConnectionFactory target = (ConnectionFactory) ctx.lookup(connectionFactoryName);
+            return withCredentials(target, username, password);
+        } finally {
+            ctx.close();
+        }
     }
 
     static ConnectionFactory withCredentials(ConnectionFactory target, String username, String password) {

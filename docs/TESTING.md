@@ -79,7 +79,7 @@ Hasil yang harus terlihat:
    create queue FERIZY.DOCK_SHIP.ERROR.BRANCH.001.HARBOR.011
    ```
    Pastikan queue bersifat persistent dan batas redelivery + dead-letter queue sudah diatur.
-2. **Database cloud**: jalankan `V1__create_integration_outbox.sql` lalu `V2__add_outbox_processing_started_at.sql`.
+2. **Database cloud**: jalankan `V1__create_integration_outbox.sql`, `V2__add_outbox_processing_started_at.sql`, `V3__create_integration_poll_checkpoint.sql`, dan `V4__add_dock_ship_updated_at_index.sql` (koordinasikan V4 dengan DBA; lewati bila indeks setara sudah ada).
 3. **Database lokal tiap pelabuhan**: jalankan `V1__create_integration_inbox.sql` lalu `V2__add_sync_state_and_inbox_error.sql`.
 4. **Build JAR**: jalankan perintah Tahap 1; hasilnya di `cloud-publisher/target/` dan `local-consumer/target/`.
 5. **Jalankan local-consumer** di setiap server pelabuhan (contoh pelabuhan 10):
@@ -95,7 +95,7 @@ Hasil yang harus terlihat:
    java "-Dloader.path=lib/" -cp local-consumer-0.1.0-SNAPSHOT.jar org.springframework.boot.loader.launch.PropertiesLauncher
    ```
    Folder `lib/` berisi JAR client TIBCO EMS versi Jakarta. Sesuaikan dengan standar deployment yang berlaku.
-6. **Jalankan cloud-publisher** dengan env datasource cloud dan JNDI yang sama.
+6. **Jalankan cloud-publisher** dengan `PropertiesLauncher` + `-Dloader.path=lib/` (sama seperti consumer), memakai env datasource cloud dan JNDI yang sama.
 7. Cek log kedua aplikasi: tidak ada error saat start, listener terhubung ke queue.
 
 ### 2.2 Query bantu

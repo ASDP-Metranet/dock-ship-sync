@@ -131,7 +131,7 @@ com.tibco.tibjms.naming.ssl_enable_verify_host=true
 com.tibco.tibjms.naming.ssl_trusted_certs=/etc/ferizy/ems-ca.pem
 ```
 
-Jangan menaruh password di file properti ini; gunakan `JMS_PASSWORD`.
+Jangan menaruh password di file properti ini; gunakan `JMS_PASSWORD`. Catatan: file ini mengatur TLS pada **JNDI lookup**; konfirmasikan juga dengan admin TIBCO apakah `ConnectionFactory` SSL (mis. `SSLQueueConnectionFactory`) membutuhkan properti truststore JVM tambahan di level koneksi JMS.
 
 ---
 
@@ -296,7 +296,7 @@ java -Dloader.path=lib/ -cp cloud-publisher-0.1.0-SNAPSHOT.jar org.springframewo
 # atau satu ID: --sync.resync.enabled=true --sync.resync.dock-ship-id=<id>
 ```
 
-Perintah ini menyisipkan event ke `integration_outbox` lalu keluar dengan exit code `0` bila berhasil atau `1` bila argumen tidak valid / terjadi error. Event yang dibuat akan dikirim ke EMS oleh instance `cloud-publisher` yang sedang berjalan.
+Perintah ini menyisipkan event ke `integration_outbox` lalu keluar dengan exit code `0` bila berhasil atau `1` bila argumen tidak valid / terjadi error. Mode resync tidak membuka koneksi JMS/EMS (`JmsConfig` dan `OutboxPublisher` otomatis nonaktif), sehingga tetap dapat dijalankan meski EMS sedang tidak tersedia (termasuk langsung via `java -jar` tanpa `lib/`). Event yang dibuat akan dikirim ke EMS oleh instance `cloud-publisher` yang sedang berjalan.
 
 ---
 
@@ -360,6 +360,10 @@ docker exec -i dss-mysql-cloud mysql -uroot -ppw Core_ticketing \
   < cloud-publisher/src/main/resources/db/migration/V1__create_integration_outbox.sql
 docker exec -i dss-mysql-cloud mysql -uroot -ppw Core_ticketing \
   < cloud-publisher/src/main/resources/db/migration/V2__add_outbox_processing_started_at.sql
+docker exec -i dss-mysql-cloud mysql -uroot -ppw Core_ticketing \
+  < cloud-publisher/src/main/resources/db/migration/V3__create_integration_poll_checkpoint.sql
+docker exec -i dss-mysql-cloud mysql -uroot -ppw Core_ticketing \
+  < cloud-publisher/src/main/resources/db/migration/V4__add_dock_ship_updated_at_index.sql
 
 docker exec -i dss-mysql-local mysql -uroot -ppw Core_ticketing \
   < local-consumer/src/test/resources/test-dock-ship-schema.sql

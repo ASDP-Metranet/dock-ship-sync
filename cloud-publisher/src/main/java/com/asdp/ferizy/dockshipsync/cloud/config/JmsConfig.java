@@ -2,14 +2,17 @@ package com.asdp.ferizy.dockshipsync.cloud.config;
 
 import com.asdp.ferizy.dockshipsync.contract.JndiEnvironment;
 import jakarta.jms.ConnectionFactory;
+import javax.naming.Context;
 import javax.naming.InitialContext;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.jms.connection.UserCredentialsConnectionFactoryAdapter;
 import org.springframework.jms.core.JmsTemplate;
 
 @Configuration
+@ConditionalOnProperty(prefix = "sync.resync", name = "enabled", havingValue = "false", matchIfMissing = true)
 public class JmsConfig {
     @Bean
     ConnectionFactory connectionFactory(
@@ -20,8 +23,17 @@ public class JmsConfig {
             @Value("${jms.password:}") String password,
             @Value("${jms.jndi.extra-properties-file:}") String extraPropertiesFile) throws Exception {
         var env = JndiEnvironment.build(factory, providerUrl, username, password, extraPropertiesFile);
-        ConnectionFactory target = (ConnectionFactory) new InitialContext(env).lookup(connectionFactoryName);
-        return withCredentials(target, username, password);
+        return lookupConnectionFactory(new InitialContext(env), connectionFactoryName, username, password);
+    }
+
+    static ConnectionFactory lookupConnectionFactory(
+            Context ctx, String connectionFactoryName, String username, String password) throws Exception {
+        try {
+            ConnectionFactory target = (ConnectionFactory) ctx.lookup(connectionFactoryName);
+            return withCredentials(target, username, password);
+        } finally {
+            ctx.close();
+        }
     }
 
     static ConnectionFactory withCredentials(ConnectionFactory target, String username, String password) {
