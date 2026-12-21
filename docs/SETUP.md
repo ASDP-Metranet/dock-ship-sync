@@ -93,6 +93,9 @@ Aturan yang harus dipatuhi:
 | `JMS_JNDI_INITIAL_CONTEXT_FACTORY` | ya | — | `jms.jndi.initial-context-factory` |
 | `JMS_JNDI_PROVIDER_URL` | ya | — | `jms.jndi.provider-url` |
 | `JMS_JNDI_CONNECTION_FACTORY` | ya | — | `jms.jndi.connection-factory` |
+| `JMS_USERNAME` | tidak | kosong | `jms.username` |
+| `JMS_PASSWORD` | tidak | kosong | `jms.password` |
+| `JMS_JNDI_EXTRA_PROPERTIES_FILE` | tidak | kosong | `jms.jndi.extra-properties-file` |
 | `PUBLISHER_DELAY_MS` | tidak | `1000` | `sync.publisher-delay-ms` |
 | `PUBLISHER_PROCESSING_TIMEOUT_SECONDS` | tidak | `300` | `sync.processing-timeout-seconds` |
 | `PUBLISHER_STUCK_CHECK_DELAY_MS` | tidak | `60000` | `sync.stuck-check-delay-ms` |
@@ -113,9 +116,22 @@ Aturan yang harus dipatuhi:
 | `DOCK_SHIP_ERROR_QUEUE` | tidak | kosong | `sync.error-queue` |
 | `DOCK_SHIP_LISTENER_CONCURRENCY` | tidak | `1-4` | `sync.listener-concurrency` |
 | `SPRING_DATASOURCE_*` | ya | — | sama seperti publisher |
-| `JMS_JNDI_*` | ya | — | sama seperti publisher |
+| `JMS_JNDI_*` | ya | — | sama seperti publisher (termasuk `JMS_JNDI_EXTRA_PROPERTIES_FILE` opsional) |
+| `JMS_USERNAME`, `JMS_PASSWORD` | tidak | kosong | sama seperti publisher |
 
 Tanpa default berarti aplikasi gagal start bila variabel tidak ada. `SITE_*` termasuk kategori ini.
+
+### 4.3 Autentikasi & TLS TIBCO EMS
+
+Isi `JMS_USERNAME` dan `JMS_PASSWORD` bila broker EMS mewajibkan autentikasi (diteruskan ke JNDI dan `UserCredentialsConnectionFactoryAdapter`). Untuk TLS atau properti JNDI tambahan, arahkan `JMS_JNDI_EXTRA_PROPERTIES_FILE` ke file `.properties` eksternal (**contoh, nama properti dan URL wajib dikonfirmasi admin TIBCO**):
+
+```properties
+com.tibco.tibjms.naming.security_protocol=ssl
+com.tibco.tibjms.naming.ssl_enable_verify_host=true
+com.tibco.tibjms.naming.ssl_trusted_certs=/etc/ferizy/ems-ca.pem
+```
+
+Jangan menaruh password di file properti ini; gunakan `JMS_PASSWORD`.
 
 ---
 

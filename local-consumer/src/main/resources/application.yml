@@ -13,7 +13,10 @@ sync:
   error-queue: ${DOCK_SHIP_ERROR_QUEUE:}
   listener-concurrency: ${DOCK_SHIP_LISTENER_CONCURRENCY:1-4}
 jms:
+  username: ${JMS_USERNAME:}
+  password: ${JMS_PASSWORD:}
   jndi:
     initial-context-factory: ${JMS_JNDI_INITIAL_CONTEXT_FACTORY}
     provider-url: ${JMS_JNDI_PROVIDER_URL}
     connection-factory: ${JMS_JNDI_CONNECTION_FACTORY}
+    extra-properties-file: ${JMS_JNDI_EXTRA_PROPERTIES_FILE:}

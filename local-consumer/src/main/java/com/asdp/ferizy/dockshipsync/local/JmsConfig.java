@@ -1,14 +1,14 @@
 package com.asdp.ferizy.dockshipsync.local;
-import com.asdp.ferizy.dockshipsync.contract.DockShipQueueName;
 
+import com.asdp.ferizy.dockshipsync.contract.DockShipQueueName;
+import com.asdp.ferizy.dockshipsync.contract.JndiEnvironment;
 import jakarta.jms.ConnectionFactory;
-import java.util.Hashtable;
-import javax.naming.Context;
 import javax.naming.InitialContext;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.jms.config.DefaultJmsListenerContainerFactory;
+import org.springframework.jms.connection.UserCredentialsConnectionFactoryAdapter;
 import org.springframework.jms.core.JmsTemplate;
 
 @Configuration
@@ -21,11 +21,25 @@ public class JmsConfig {
     @Bean
     ConnectionFactory connectionFactory(@Value("${jms.jndi.initial-context-factory}") String factory,
                                         @Value("${jms.jndi.provider-url}") String url,
-                                        @Value("${jms.jndi.connection-factory}") String name) throws Exception {
-        var env = new Hashtable<String, String>();
-        env.put(Context.INITIAL_CONTEXT_FACTORY, factory);
-        env.put(Context.PROVIDER_URL, url);
-        return (ConnectionFactory) new InitialContext(env).lookup(name);
+                                        @Value("${jms.jndi.connection-factory}") String name,
+                                        @Value("${jms.username:}") String username,
+                                        @Value("${jms.password:}") String password,
+                                        @Value("${jms.jndi.extra-properties-file:}") String extraPropertiesFile) throws Exception {
+        var env = JndiEnvironment.build(factory, url, username, password, extraPropertiesFile);
+        ConnectionFactory target = (ConnectionFactory) new InitialContext(env).lookup(name);
+        return withCredentials(target, username, password);
+    }
+
+    static ConnectionFactory withCredentials(ConnectionFactory target, String username, String password) {
+        if (username == null || username.isBlank()) {
+            return target;
+        }
+        UserCredentialsConnectionFactoryAdapter adapter = new UserCredentialsConnectionFactoryAdapter();
+        adapter.setTargetConnectionFactory(target);
+        adapter.setUsername(username);
+        adapter.setPassword(password == null ? "" : password);
+        adapter.afterPropertiesSet();
+        return adapter;
     }
 
     @Bean
