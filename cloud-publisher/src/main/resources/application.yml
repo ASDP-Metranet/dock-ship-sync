@@ -21,3 +21,5 @@ sync:
     delay-ms: ${POLLER_DELAY_MS:5000}
     lag-seconds: ${POLLER_LAG_SECONDS:10}
     batch-size: ${POLLER_BATCH_SIZE:500}
+  resync:
+    batch-size: ${RESYNC_BATCH_SIZE:500}

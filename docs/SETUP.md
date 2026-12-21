@@ -101,6 +101,7 @@ Aturan yang harus dipatuhi:
 | `POLLER_DELAY_MS` | tidak | `5000` | `sync.poller.delay-ms` |
 | `POLLER_LAG_SECONDS` | tidak | `10` | `sync.poller.lag-seconds` |
 | `POLLER_BATCH_SIZE` | tidak | `500` | `sync.poller.batch-size` |
+| `RESYNC_BATCH_SIZE` | tidak | `500` | `sync.resync.batch-size` |
 
 ### 4.2 local-consumer
 
@@ -266,6 +267,18 @@ Yang dilakukan `enqueueCurrentState`:
 3. Menyisipkan `integration_outbox` status `PENDING`, `next_attempt_at=NOW()`.
 
 Server lokal **tidak boleh** query database cloud.
+
+### 9.1 Resync / initial load
+
+Gunakan JAR `cloud-publisher` dalam mode CLI (`--sync.resync.enabled=true`, scheduler otomatis nonaktif) untuk initial load pelabuhan baru atau pemulihan data yang terlewat:
+
+```bash
+java -Dloader.path=lib/ -cp cloud-publisher-0.1.0-SNAPSHOT.jar org.springframework.boot.loader.launch.PropertiesLauncher \
+  --sync.resync.enabled=true --sync.resync.branch-id=1 --sync.resync.harbor-id=10 [--sync.resync.updated-since=2026-01-01T00:00:00]
+# atau satu ID: --sync.resync.enabled=true --sync.resync.dock-ship-id=<id>
+```
+
+Perintah ini menyisipkan event ke `integration_outbox` lalu keluar dengan exit code `0` bila berhasil atau `1` bila argumen tidak valid / terjadi error. Event yang dibuat akan dikirim ke EMS oleh instance `cloud-publisher` yang sedang berjalan.
 
 ---
 

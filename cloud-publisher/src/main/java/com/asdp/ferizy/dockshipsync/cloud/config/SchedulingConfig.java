@@ -1,11 +1,11 @@
 package com.asdp.ferizy.dockshipsync.cloud.config;
 
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.scheduling.annotation.EnableScheduling;
 
 @Configuration
 @EnableScheduling
-@ConditionalOnProperty(prefix = "sync.scheduling", name = "enabled", havingValue = "true", matchIfMissing = true)
+@ConditionalOnExpression("${sync.scheduling.enabled:true} and !${sync.resync.enabled:false}")
 public class SchedulingConfig {
 }

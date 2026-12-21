@@ -30,7 +30,8 @@ Consumer melakukan pemeriksaan ulang `branch_id` dan `harbor_id` di dalam payloa
 4. Konfigurasikan JNDI connection factory dan kredensial database melalui environment variable.
 5. Deploy `local-consumer` pada masing-masing server lokal.
 6. Deploy `cloud-publisher`.
-7. Uji satu ID `dock_ship` dan cocokkan seluruh kolom di cloud serta lokal.
+7. Jalankan resync untuk pelabuhan baru setelah consumer-nya aktif agar data historis `dock_ship` terkirim ke DB lokal.
+8. Uji satu ID `dock_ship` dan cocokkan seluruh kolom di cloud serta lokal.
 
 ## Batasan versi awal
 
@@ -44,6 +45,7 @@ Consumer melakukan pemeriksaan ulang `branch_id` dan `harbor_id` di dalam payloa
 ## Operasional
 
 - Pantau `integration_poll_checkpoint.last_updated_at`: bila tertinggal jauh dari `NOW()`, periksa apakah poller macet atau mati.
+- Gunakan perintah resync (`--sync.resync.enabled=true`) sebagai pemulihan bila ada perubahan yang terlewat oleh poller atau setelah DB lokal di-restore.
 - Pantau jumlah outbox dengan status `PENDING`, `RETRY`, dan `PROCESSING`. Baris `PROCESSING` yang melewati `PUBLISHER_PROCESSING_TIMEOUT_SECONDS` (default 300) otomatis dikembalikan ke `RETRY`.
 - Pantau baris `integration_inbox` berstatus `REJECTED` (kolom `error_message`).
 - Pantau dead-letter queue dan kegagalan validasi lokasi.
