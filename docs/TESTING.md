@@ -14,21 +14,31 @@ Testing dibagi dua tahap:
 - Tidak perlu JDK/Maven lokal; build dijalankan di container.
 
 ### Langkah
-1. Buka PowerShell di folder repository.
-2. Jalankan:
+1. Buka terminal di folder repository.
+2. Jalankan (PowerShell; untuk macOS/Linux lihat `README.md` bagian Tests):
    ```powershell
    docker run --rm -v //var/run/docker.sock:/var/run/docker.sock -e TESTCONTAINERS_HOST_OVERRIDE=host.docker.internal -v "${PWD}:/workspace" -v "$env:USERPROFILE\.m2\repository:/root/.m2/repository" -w /workspace maven:3.9.9-eclipse-temurin-17 mvn -B clean verify
    ```
-3. Tunggu ±3 menit. Hasil yang diharapkan: `BUILD SUCCESS` dan 28 test lulus:
+3. Tunggu ±3 menit. Hasil yang diharapkan: `BUILD SUCCESS` dan 68 test lulus:
 
-   | Test | Jumlah | Isi |
-   |---|---|---|
-   | `QueueRouterTest` | 2 | Nama queue per pelabuhan |
-   | `DockShipRowMapperTest` | 3 | Konversi tipe kolom MySQL |
-   | `DockShipEventValidatorTest` | 5 | Validasi event dan pelabuhan |
-   | `EventOrderingTest` | 7 | Aturan urutan event |
-   | `CloudPublisherIntegrationTest` | 3 | Outbox → publish → queue, retry, PROCESSING tertahan |
-   | `LocalConsumerIntegrationTest` | 8 | Queue → database lokal, duplikat, urutan, reject, paralel |
+   | Test | Modul | Jumlah | Yang dibuktikan |
+   |---|---|---:|---|
+   | `QueueRouterTest` | cloud-publisher | 2 | format nama queue; tolak site tidak lengkap |
+   | `DockShipRowMapperTest` | cloud-publisher | 3 | konversi `TINYINT(1)`, `BIT(1)`, `INT UNSIGNED` |
+   | `CloudPublisherIntegrationTest` | cloud-publisher | 3 | outbox → publish → queue, retry backoff, `PROCESSING` tertahan |
+   | `DockShipChangePollerIntegrationTest` | cloud-publisher | 8 | poller `(updated_at, id)`: checkpoint, batch, lag, lewati baris tanpa routing, dua instance tanpa event ganda |
+   | `DockShipResyncIntegrationTest` | cloud-publisher | 5 | resync per pelabuhan (lintas batch, filter `updated-since`) dan per ID |
+   | `ResyncRequestTest` | cloud-publisher | 6 | validasi argumen resync |
+   | `ResyncCommandRunnerTest` | cloud-publisher | 5 | exit code 0/1 dan parsing argumen CLI |
+   | `ResyncModeContextTest` | cloud-publisher | 1 | mode resync tidak memuat JMS, publisher, dan scheduler |
+   | `JmsCredentialsIntegrationTest` | cloud-publisher | 1 | publish ke broker yang mewajibkan user/password |
+   | `JmsConfigTest` | cloud-publisher | 2 | `InitialContext` selalu ditutup |
+   | `DockShipEventValidatorTest` | local-consumer | 5 | envelope wajib, panjang id, schema, pelabuhan |
+   | `EventOrderingTest` | local-consumer | 7 | aturan urutan `source_updated_at` + `occurred_at` |
+   | `LocalConsumerIntegrationTest` | local-consumer | 9 | apply, duplikat, urutan, kolom terlindungi, reject, JSON rusak, paralel |
+   | `JmsConfigTest` | local-consumer | 4 | pembungkus kredensial; `InitialContext` selalu ditutup |
+   | `DockShipQueueNameTest` | shared-contract | 2 | nama queue dari `branch_id` + `harbor_id` |
+   | `JndiEnvironmentTest` | shared-contract | 5 | kredensial dan file properti JNDI tambahan (TLS) |
 
 4. Bila gagal, laporan detail ada di `*/target/surefire-reports/`.
 
@@ -49,7 +59,9 @@ sh .e2e/down.sh   # hentikan dan hapus container
 Sekali saja, agar dependensi tersedia offline di `~/.m2`:
 
 ```bash
-docker run --rm -v "$(cygpath -w "$PWD")":/workspace -v "$(cygpath -w "$HOME/.m2/repository")":/root/.m2/repository -w /workspace maven:3.9.9-eclipse-temurin-17 mvn -B -DskipTests install
+REPO=$(cygpath -w "$PWD" 2>/dev/null || pwd)
+M2=$(cygpath -w "$HOME/.m2/repository" 2>/dev/null || echo "$HOME/.m2/repository")
+docker run --rm -v "$REPO":/workspace -v "$M2":/root/.m2/repository -w /workspace maven:3.9.9-eclipse-temurin-17 mvn -B -DskipTests install
 ```
 
 Port yang dipakai: cloud `3307`, lokal `3308`, Artemis `61616`. Log ada di `.e2e/log/`.
@@ -85,7 +97,6 @@ Hasil yang harus terlihat:
 5. **Jalankan local-consumer** di setiap server pelabuhan (contoh pelabuhan 10):
    ```powershell
    $env:SITE_BRANCH_ID="1"; $env:SITE_HARBOR_ID="10"
-   $env:DOCK_SHIP_QUEUE="FERIZY.DOCK_SHIP.BRANCH.001.HARBOR.010"
    $env:DOCK_SHIP_ERROR_QUEUE="FERIZY.DOCK_SHIP.ERROR.BRANCH.001.HARBOR.010"
    $env:SPRING_DATASOURCE_URL="jdbc:mysql://localhost:3306/Core_ticketing"
    $env:SPRING_DATASOURCE_USERNAME="..."; $env:SPRING_DATASOURCE_PASSWORD="..."
@@ -94,6 +105,7 @@ Hasil yang harus terlihat:
    $env:JMS_JNDI_CONNECTION_FACTORY="QueueConnectionFactory"
    java "-Dloader.path=lib/" -cp local-consumer-0.1.0-SNAPSHOT.jar org.springframework.boot.loader.launch.PropertiesLauncher
    ```
+   Queue utama dibentuk otomatis dari `SITE_BRANCH_ID` + `SITE_HARBOR_ID` (`FERIZY.DOCK_SHIP.BRANCH.001.HARBOR.010`).
    Folder `lib/` berisi JAR client TIBCO EMS versi Jakarta. Sesuaikan dengan standar deployment yang berlaku.
 6. **Jalankan cloud-publisher** dengan `PropertiesLauncher` + `-Dloader.path=lib/` (sama seperti consumer), memakai env datasource cloud dan JNDI yang sama.
 7. Cek log kedua aplikasi: tidak ada error saat start, listener terhubung ke queue.

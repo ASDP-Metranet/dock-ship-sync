@@ -185,7 +185,7 @@ mvn clean verify
 
 Hasil: `cloud-publisher/target/cloud-publisher-0.1.0-SNAPSHOT.jar`, `local-consumer/target/local-consumer-0.1.0-SNAPSHOT.jar`.
 
-`verify` menjalankan 28 test termasuk integrasi Testcontainers (butuh Docker).
+`verify` menjalankan 68 test (cloud-publisher 36, local-consumer 25, shared-contract 7), termasuk integrasi Testcontainers (butuh Docker).
 
 Hanya build tanpa test:
 
@@ -193,7 +193,7 @@ Hanya build tanpa test:
 mvn -B -DskipTests package
 ```
 
-### 6.2 Host tanpa JDK 17 / Maven (Windows)
+### 6.2 Host tanpa JDK 17 / Maven
 
 PowerShell:
 
@@ -204,14 +204,15 @@ docker run --rm -v //var/run/docker.sock:/var/run/docker.sock `
   -w /workspace maven:3.9.9-eclipse-temurin-17 mvn -B clean verify
 ```
 
-Git Bash / `sh`:
+Git Bash (Windows), macOS, atau Linux:
 
 ```bash
-export MSYS_NO_PATHCONV=1
+export MSYS_NO_PATHCONV=1   # hanya berpengaruh di Git Bash
+REPO=$(cygpath -w "$PWD" 2>/dev/null || pwd)                          # Git Bash: path Windows; macOS/Linux: apa adanya
+M2=$(cygpath -w "$HOME/.m2/repository" 2>/dev/null || echo "$HOME/.m2/repository")
 docker run --rm -v //var/run/docker.sock:/var/run/docker.sock \
   -e TESTCONTAINERS_HOST_OVERRIDE=host.docker.internal \
-  -v "$(cygpath -w "$PWD")":/workspace \
-  -v "$(cygpath -w "$HOME/.m2/repository")":/root/.m2/repository \
+  -v "$REPO":/workspace -v "$M2":/root/.m2/repository \
   -w /workspace maven:3.9.9-eclipse-temurin-17 mvn -B clean verify
 ```
 
@@ -376,10 +377,11 @@ docker exec -i dss-mysql-local mysql -uroot -ppw Core_ticketing \
 Jalankan aplikasi:
 
 ```bash
+REPO=$(cygpath -w "$PWD" 2>/dev/null || pwd)                          # Git Bash: path Windows; macOS/Linux: apa adanya
+M2=$(cygpath -w "$HOME/.m2/repository" 2>/dev/null || echo "$HOME/.m2/repository")
 docker run -d --name dss-apps \
   -v //var/run/docker.sock:/var/run/docker.sock \
-  -v "$(cygpath -w "$PWD")":/workspace \
-  -v "$(cygpath -w "$HOME/.m2/repository")":/root/.m2/repository \
+  -v "$REPO":/workspace -v "$M2":/root/.m2/repository \
   -w /workspace maven:3.9.9-eclipse-temurin-17 \
   bash -c "bash .e2e/run-app.sh consumer > /workspace/.e2e/log/consumer.log 2>&1 & \
            bash .e2e/run-app.sh publisher > /workspace/.e2e/log/publisher.log 2>&1 & wait"
@@ -404,7 +406,7 @@ sh .e2e/down.sh   # bersihkan
 
 ## 12. Troubleshooting
 
-### 12.1 Windows
+### 12.1 Windows (Git Bash)
 
 | Gejala | Penyebab | Solusi |
 |---|---|---|

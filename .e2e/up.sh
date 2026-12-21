@@ -5,9 +5,10 @@
 #   sh .e2e/up.sh      # siapkan infra + migrasi + jalankan app + uji
 #   sh .e2e/down.sh    # hentikan dan hapus semua container uji
 #
+# Berjalan di Git Bash (Windows), macOS, dan Linux.
 # Prasyarat: Docker Desktop hidup, dan folder ~/.m2/repository sudah berisi
-# dependensi proyek (sekali saja):
-#   docker run --rm -v "$(cygpath -w "$PWD")":/workspace -v "$(cygpath -w "$HOME/.m2" )":/root/.m2 \
+# dependensi proyek (sekali saja, dari root repo):
+#   docker run --rm -v "$PWD":/workspace -v "$HOME/.m2":/root/.m2 \
 #     -w /workspace maven:3.9.9-eclipse-temurin-17 mvn -B -DskipTests install
 # ============================================================================
 set -uo pipefail
@@ -15,8 +16,10 @@ export MSYS_NO_PATHCONV=1
 export MSYS2_ARG_CONV_EXCL='*'
 cd "$(dirname "$0")/.." || exit 1
 
-REPO_WIN=$(cygpath -w "$PWD")
-M2_WIN=$(cygpath -w "$HOME/.m2/repository")
+# Git Bash butuh path Windows untuk volume Docker; macOS/Linux memakai path apa adanya.
+host_path() { if command -v cygpath >/dev/null 2>&1; then cygpath -w "$1"; else printf '%s' "$1"; fi; }
+REPO_WIN=$(host_path "$PWD")
+M2_WIN=$(host_path "$HOME/.m2/repository")
 
 CLOUD=3307
 LOCAL=3308

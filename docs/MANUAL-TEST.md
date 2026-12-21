@@ -10,12 +10,12 @@ Dokumen pendamping: [`SETUP.md`](SETUP.md) (tatacara setup), [`TESTING.md`](TEST
 
 | Tahap | Lingkungan | Broker | Durasi | Tujuan |
 |---|---|---|---|---|
-| A | laptop | Testcontainers (Artemis) | ±3 menit | memastikan kode lulus 28 test |
+| A | laptop | Testcontainers (Artemis) | ±3 menit | memastikan kode lulus 68 test |
 | B | laptop | Artemis di Docker | ±3 menit | melihat rantai nyata end-to-end otomatis |
 | C | laptop | Artemis di Docker | ±20 menit | menguji manual skenario satu per satu |
 | D | staging | TIBCO EMS | ±1 jam | penerimaan sebelum produksi |
 
-Tahap A dan B sudah diverifikasi pada mesin Windows 11 + Docker Desktop 29.9.2.
+Tahap A dan B awalnya diverifikasi pada Windows 11 + Docker Desktop 29.9.2. Skrip `.e2e/` juga berjalan di macOS/Linux (path Windows hanya dipakai bila `cygpath` tersedia).
 
 ---
 
@@ -59,8 +59,9 @@ Semua perintah di dokumen ini memakai `docker exec ... mysql`. Tidak perlu clien
 
 ### 3.1 Langkah
 
+PowerShell, dari root repository (macOS/Linux: lihat `README.md` bagian Tests):
+
 ```powershell
-cd C:\Users\ASUS\Documents\manifest-pdf-backup\dock-ship-sync
 docker run --rm -v //var/run/docker.sock:/var/run/docker.sock `
   -e TESTCONTAINERS_HOST_OVERRIDE=host.docker.internal `
   -v "${PWD}:/workspace" -v "$env:USERPROFILE\.m2\repository:/root/.m2/repository" `
@@ -70,21 +71,32 @@ docker run --rm -v //var/run/docker.sock:/var/run/docker.sock `
 ### 3.2 Hasil yang diharapkan
 
 ```
-[INFO] Tests run: 8, Failures: 0, Errors: 0, Skipped: 0     <- cloud-publisher
-[INFO] Tests run: 20, Failures: 0, Errors: 0, Skipped: 0    <- local-consumer
+[INFO] Tests run: 7, Failures: 0, Errors: 0, Skipped: 0     <- shared-contract
+[INFO] Tests run: 36, Failures: 0, Errors: 0, Skipped: 0    <- cloud-publisher
+[INFO] Tests run: 25, Failures: 0, Errors: 0, Skipped: 0    <- local-consumer
 [INFO] BUILD SUCCESS
 ```
 
-Rincian 28 test:
+Rincian 68 test:
 
-| Test | Jumlah | Yang dibuktikan |
-|---|---:|---|
-| `QueueRouterTest` | 2 | format nama queue; tolak site tidak lengkap |
-| `DockShipRowMapperTest` | 3 | konversi `TINYINT(1)`, `BIT(1)`, `INT UNSIGNED` |
-| `DockShipEventValidatorTest` | 5 | envelope wajib, panjang id, schema, pelabuhan |
-| `EventOrderingTest` | 7 | aturan urutan `source_updated_at` + `occurred_at` |
-| `CloudPublisherIntegrationTest` | 3 | outbox → publish → queue, retry backoff, `PROCESSING` tertahan |
-| `LocalConsumerIntegrationTest` | 8 | apply, duplikat, urutan, kolom terlindungi, reject, JSON rusak, paralel |
+| Test | Modul | Jumlah | Yang dibuktikan |
+|---|---|---:|---|
+| `QueueRouterTest` | cloud-publisher | 2 | format nama queue; tolak site tidak lengkap |
+| `DockShipRowMapperTest` | cloud-publisher | 3 | konversi `TINYINT(1)`, `BIT(1)`, `INT UNSIGNED` |
+| `CloudPublisherIntegrationTest` | cloud-publisher | 3 | outbox → publish → queue, retry backoff, `PROCESSING` tertahan |
+| `DockShipChangePollerIntegrationTest` | cloud-publisher | 8 | poller `(updated_at, id)`: checkpoint, batch, lag, lewati baris tanpa routing, dua instance tanpa event ganda |
+| `DockShipResyncIntegrationTest` | cloud-publisher | 5 | resync per pelabuhan (lintas batch, filter `updated-since`) dan per ID |
+| `ResyncRequestTest` | cloud-publisher | 6 | validasi argumen resync |
+| `ResyncCommandRunnerTest` | cloud-publisher | 5 | exit code 0/1 dan parsing argumen CLI |
+| `ResyncModeContextTest` | cloud-publisher | 1 | mode resync tidak memuat JMS, publisher, dan scheduler |
+| `JmsCredentialsIntegrationTest` | cloud-publisher | 1 | publish ke broker yang mewajibkan user/password |
+| `JmsConfigTest` | cloud-publisher | 2 | `InitialContext` selalu ditutup |
+| `DockShipEventValidatorTest` | local-consumer | 5 | envelope wajib, panjang id, schema, pelabuhan |
+| `EventOrderingTest` | local-consumer | 7 | aturan urutan `source_updated_at` + `occurred_at` |
+| `LocalConsumerIntegrationTest` | local-consumer | 9 | apply, duplikat, urutan, kolom terlindungi, reject, JSON rusak, paralel |
+| `JmsConfigTest` | local-consumer | 4 | pembungkus kredensial; `InitialContext` selalu ditutup |
+| `DockShipQueueNameTest` | shared-contract | 2 | nama queue dari `branch_id` + `harbor_id` |
+| `JndiEnvironmentTest` | shared-contract | 5 | kredensial dan file properti JNDI tambahan (TLS) |
 
 ### 3.3 Bila gagal
 
@@ -107,8 +119,9 @@ File `*.txt` memuat pesan kegagalan. Sering karena:
 
 ### 4.1 Langkah
 
+Dari root repository:
+
 ```bash
-cd C:/Users/ASUS/Documents/manifest-pdf-backup/dock-ship-sync
 sh .e2e/up.sh
 ```
 
@@ -226,10 +239,11 @@ docker exec dss-mysql-local mysql -uroot -ppw Core_ticketing -e "SHOW TABLES;"
 
 ```bash
 mkdir -p .e2e/log
+REPO=$(cygpath -w "$PWD" 2>/dev/null || pwd)
+M2=$(cygpath -w "$HOME/.m2/repository" 2>/dev/null || echo "$HOME/.m2/repository")
 docker run -d --name dss-apps \
   -v //var/run/docker.sock:/var/run/docker.sock \
-  -v "$(cygpath -w "$PWD")":/workspace \
-  -v "$(cygpath -w "$HOME/.m2/repository")":/root/.m2/repository \
+  -v "$REPO":/workspace -v "$M2":/root/.m2/repository \
   -w /workspace maven:3.9.9-eclipse-temurin-17 \
   bash -c "bash .e2e/run-app.sh consumer > /workspace/.e2e/log/consumer.log 2>&1 & \
            bash .e2e/run-app.sh publisher > /workspace/.e2e/log/publisher.log 2>&1 & wait"
@@ -600,7 +614,7 @@ Broker       : Artemis 2.31.2 / TIBCO EMS ..........
 
 | Tahap / Uji | Hasil | Catatan |
 |---|---|---|
-| A. `mvn clean verify` 28 test | ☐ lulus ☐ gagal | |
+| A. `mvn clean verify` 68 test | ☐ lulus ☐ gagal | |
 | B. `sh .e2e/up.sh` | ☐ lulus ☐ gagal | |
 | C1 data baru | ☐ lulus ☐ gagal | |
 | C2 duplikat | ☐ lulus ☐ gagal | |
@@ -630,7 +644,7 @@ flowchart TD
     B -->|PROCESSING| D[Publisher mati setelah klaim]
     B -->|PUBLISHED| E[Consumer tidak menerima]
     E --> F{Queue sama?}
-    F -->|tidak| G[Perbaiki DOCK_SHIP_QUEUE]
+    F -->|tidak| G[Perbaiki SITE_BRANCH_ID / SITE_HARBOR_ID]
     F -->|ya| H[Consumer mati / listener tidak terhubung]
     A -->|tidak, REJECTED| I[Lihat error_message]
     A -->|tidak, IGNORED_OLD_EVENT| J[Cek urutan: expected]
@@ -660,14 +674,14 @@ docker exec dss-mysql-local mysql -uroot -ppw -t Core_ticketing -e \
 
 | Gejala | Sebab | Tindakan |
 |---|---|---|
-| consumer tidak pernah menerima | `DOCK_SHIP_QUEUE` beda dari `destination_queue` | bandingkan string persis, perhatikan padding `%03d` |
+| consumer tidak pernah menerima | queue dari `SITE_BRANCH_ID`/`SITE_HARBOR_ID` beda dari `destination_queue` | bandingkan string persis, perhatikan padding `%03d` |
 | inbox `REJECTED` pelabuhan lain | `SITE_HARBOR_ID`/`SITE_BRANCH_ID` salah | perbaiki env lalu restart consumer |
 | outbox `PENDING` terus | publisher tidak jalan | cek proses dan `PUBLISHER_DELAY_MS` |
 | outbox `RETRY` terus | broker mati atau queue belum dibuat | buat queue, cek `last_error` |
 | `last_error` = `null` queue destination | kolom `destination_queue` kosong | perbaiki baris outbox |
 | data lokal tetap tua | event `IGNORED_OLD_EVENT` | periksa `source_updated_at` event vs `integration_sync_state` |
 | `id_pkk` hilang | DDL lokal tidak punya kolom | sinkronkan DDL dengan produksi |
-| consumer crash saat start | variabel wajib kosong | `SITE_*`, `DOCK_SHIP_QUEUE`, `JMS_JNDI_*` wajib terisi |
+| consumer crash saat start | variabel wajib kosong | `SITE_*`, `SPRING_DATASOURCE_*`, `JMS_JNDI_*` wajib terisi |
 
 ---
 

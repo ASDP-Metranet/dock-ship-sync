@@ -42,10 +42,16 @@ mvn clean verify
 
 `mvn clean verify` runs unit tests and integration tests. The integration tests (`*IntegrationTest`) start MySQL 8 and ActiveMQ Artemis through Testcontainers, so Docker must be running. Artemis stands in for TIBCO EMS: both are reached through Jakarta JMS and JNDI, so the application code is unchanged.
 
-Without a local JDK 17, run the whole build inside Docker (PowerShell, from the repository root):
+Without a local JDK 17, run the whole build inside Docker from the repository root. PowerShell:
 
 ```powershell
 docker run --rm -v //var/run/docker.sock:/var/run/docker.sock -e TESTCONTAINERS_HOST_OVERRIDE=host.docker.internal -v "${PWD}:/workspace" -v "$env:USERPROFILE\.m2\repository:/root/.m2/repository" -w /workspace maven:3.9.9-eclipse-temurin-17 mvn -B clean verify
+```
+
+macOS / Linux:
+
+```bash
+docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -e TESTCONTAINERS_HOST_OVERRIDE=host.docker.internal -v "$PWD:/workspace" -v "$HOME/.m2/repository:/root/.m2/repository" -w /workspace maven:3.9.9-eclipse-temurin-17 mvn -B clean verify
 ```
 
 The `dock_ship` DDL used by the tests (`src/test/resources/test-dock-ship-schema.sql`) is an approximation; replace it with the production DDL when available.

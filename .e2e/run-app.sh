@@ -19,7 +19,6 @@ else
   export SPRING_DATASOURCE_URL="jdbc:mysql://host.docker.internal:3308/Core_ticketing"
   export SITE_BRANCH_ID=1
   export SITE_HARBOR_ID=10
-  export DOCK_SHIP_QUEUE="FERIZY.DOCK_SHIP.BRANCH.001.HARBOR.010"
   export DOCK_SHIP_ERROR_QUEUE="FERIZY.DOCK_SHIP.ERROR.BRANCH.001.HARBOR.010"
   export DOCK_SHIP_LISTENER_CONCURRENCY=4-4
   cd /workspace/local-consumer
