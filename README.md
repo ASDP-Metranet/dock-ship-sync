@@ -58,7 +58,7 @@ The `dock_ship` DDL used by the tests (`src/test/resources/test-dock-ship-schema
 
 ## Database migrations
 
-- Cloud: `cloud-publisher/src/main/resources/db/migration/V1__create_integration_outbox.sql`, `V2__add_outbox_processing_started_at.sql`, `V3__create_integration_poll_checkpoint.sql`, `V4__add_dock_ship_updated_at_index.sql` (coordinate V4 with DBA)
+- Cloud: `cloud-publisher/src/main/resources/db/migration/V1__create_integration_outbox.sql`, `V2__add_outbox_processing_started_at.sql`, `V3__create_integration_poll_checkpoint.sql`, `V4__add_dock_ship_updated_at_index.sql` (coordinate V4 with DBA), `V5__create_integration_poll_error.sql`
 - Local: `local-consumer/src/main/resources/db/migration/V1__create_integration_inbox.sql`, `V2__add_sync_state_and_inbox_error.sql`
 
 Apply the scripts with the organization's migration mechanism before starting the applications.
@@ -69,7 +69,8 @@ Panduan lengkap: [`docs/SETUP.md`](docs/SETUP.md) (tatacara setup end-to-end) da
 
 ## Important design decisions
 
-- Change capture: by default `cloud-publisher` polls `dock_ship` using a `(updated_at, id)` keyset checkpoint stored in `integration_poll_checkpoint` (locked with `SELECT ... FOR UPDATE` so multiple publisher instances do not duplicate events), deferring rows newer than `NOW() - POLLER_LAG_SECONDS` and skipping rows missing `branch_id`/`harbor_id`.
+- Change capture: by default `cloud-publisher` polls `dock_ship` on two streams, each with its own keyset checkpoint stored in `integration_poll_checkpoint`: `dock_ship` reads `(updated_at, id)`, and `dock_ship_created` reads `(created_at, id)` for rows whose `updated_at` is still NULL. Checkpoints are locked with `SELECT ... FOR UPDATE` so multiple publisher instances do not duplicate events, deferring rows newer than `NOW() - POLLER_LAG_SECONDS` and skipping rows missing `branch_id`/`harbor_id`.
+- Unmappable rows: a `dock_ship` row whose content cannot be mapped to an event (for example `branch_id` outside the Integer range) is recorded in `integration_poll_error` and skipped, and the checkpoint still advances. Other failures (outbox or checkpoint SQL, lost connection) roll back the whole batch.
 - Synchronization is cloud-to-local only.
 - Each harbor has a dedicated persistent queue.
 - `dock_ship.id` is a `VARCHAR(100)` and is never mapped to a number.

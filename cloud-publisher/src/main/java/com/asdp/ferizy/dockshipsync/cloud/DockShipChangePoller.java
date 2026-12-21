@@ -14,12 +14,26 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * Memantau perubahan tabel dock_ship berdasarkan pasangan (updated_at, id) dan memasukkannya ke outbox.
+ * Memantau perubahan tabel dock_ship dan memasukkannya ke outbox lewat dua jalur:
+ * jalur dock_ship membaca pasangan (updated_at, id), jalur dock_ship_created membaca pasangan (created_at, id)
+ * untuk baris yang updated_at-nya masih NULL (baris baru yang belum pernah diubah).
  */
 @Component
 @ConditionalOnProperty(prefix = "sync.poller", name = "enabled", havingValue = "true", matchIfMissing = true)
 public class DockShipChangePoller {
     public static final String POLLER_NAME = "dock_ship";
+    public static final String CREATED_POLLER_NAME = "dock_ship_created";
+
+    private static final String SELECT_BY_UPDATED_AT =
+            "SELECT id, updated_at AS changed_at, branch_id, harbor_id FROM dock_ship "
+                    + "WHERE updated_at <= DATE_SUB(NOW(), INTERVAL ? SECOND) "
+                    + "  AND (updated_at > ? OR (updated_at = ? AND id > ?)) "
+                    + "ORDER BY updated_at, id LIMIT ?";
+    private static final String SELECT_BY_CREATED_AT =
+            "SELECT id, created_at AS changed_at, branch_id, harbor_id FROM dock_ship "
+                    + "WHERE updated_at IS NULL AND created_at <= DATE_SUB(NOW(), INTERVAL ? SECOND) "
+                    + "  AND (created_at > ? OR (created_at = ? AND id > ?)) "
+                    + "ORDER BY created_at, id LIMIT ?";
 
     private static final Logger log = LoggerFactory.getLogger(DockShipChangePoller.class);
 
@@ -47,34 +61,36 @@ public class DockShipChangePoller {
         try {
             int enqueued = pollOnce();
             if (enqueued > 0) {
-                log.info("Poller dock_ship membuat {} event outbox", enqueued);
+                log.info("Poller dock_ship membuat {} event outbox (jalur dock_ship dan dock_ship_created)", enqueued);
             }
         } catch (RuntimeException e) {
             log.error("Gagal menjalankan siklus poller dock_ship", e);
         }
     }
 
+    /** Menjalankan kedua jalur dan mengembalikan jumlah event outbox yang dibuat. */
     public int pollOnce() {
+        return pollStream(POLLER_NAME, SELECT_BY_UPDATED_AT) + pollStream(CREATED_POLLER_NAME, SELECT_BY_CREATED_AT);
+    }
+
+    private int pollStream(String pollerName, String selectSql) {
         // Inisialisasi checkpoint di luar transaksi poll agar INSERT IGNORE tidak bentrok kunci dengan FOR UPDATE.
         jdbc.update(
                 "INSERT IGNORE INTO integration_poll_checkpoint(poller_name,last_updated_at,last_id,updated_at) "
                         + "VALUES(?, DATE_SUB(NOW(), INTERVAL ? SECOND), '', NOW())",
-                POLLER_NAME, lagSeconds);
+                pollerName, lagSeconds);
 
         Integer count = tx.execute(status -> {
             Checkpoint cp = jdbc.queryForObject(
                     "SELECT last_updated_at, last_id FROM integration_poll_checkpoint WHERE poller_name = ? FOR UPDATE",
                     (rs, rowNum) -> new Checkpoint(rs.getTimestamp("last_updated_at"), rs.getString("last_id")),
-                    POLLER_NAME);
+                    pollerName);
 
             List<ChangedRow> rows = jdbc.query(
-                    "SELECT id, updated_at, branch_id, harbor_id FROM dock_ship "
-                            + "WHERE updated_at <= DATE_SUB(NOW(), INTERVAL ? SECOND) "
-                            + "  AND (updated_at > ? OR (updated_at = ? AND id > ?)) "
-                            + "ORDER BY updated_at, id LIMIT ?",
+                    selectSql,
                     (rs, rowNum) -> new ChangedRow(
                             rs.getString("id"),
-                            rs.getTimestamp("updated_at"),
+                            rs.getTimestamp("changed_at"),
                             rs.getObject("branch_id"),
                             rs.getObject("harbor_id")),
                     lagSeconds, cp.lastUpdatedAt(), cp.lastUpdatedAt(), cp.lastId(), batchSize);
@@ -86,11 +102,18 @@ public class DockShipChangePoller {
             int enqueued = 0;
             for (ChangedRow row : rows) {
                 if (row.branchId() == null || row.harborId() == null) {
-                    log.warn("Melewati baris dock_ship tanpa routing lengkap: id={}, updated_at={}",
-                            row.id(), row.updatedAt());
+                    log.warn("Melewati baris dock_ship tanpa routing lengkap: poller={}, id={}, changed_at={}",
+                            pollerName, row.id(), row.changedAt());
                     continue;
                 }
-                outbox.enqueueCurrentState(row.id(), DockShipEventType.UPSERT);
+                DockShipOutboxService.PreparedEvent prepared;
+                try {
+                    prepared = outbox.prepareCurrentState(row.id(), DockShipEventType.UPSERT);
+                } catch (RowContentException e) {
+                    recordPollError(pollerName, row, e);
+                    continue;
+                }
+                outbox.enqueuePrepared(prepared);
                 enqueued++;
             }
 
@@ -98,7 +121,7 @@ public class DockShipChangePoller {
             jdbc.update(
                     "UPDATE integration_poll_checkpoint SET last_updated_at = ?, last_id = ?, updated_at = NOW() "
                             + "WHERE poller_name = ?",
-                    last.updatedAt(), last.id(), POLLER_NAME);
+                    last.changedAt(), last.id(), pollerName);
 
             return enqueued;
         });
@@ -106,7 +129,18 @@ public class DockShipChangePoller {
         return count == null ? 0 : count;
     }
 
+    /** Mencatat baris rusak lalu melewatinya; checkpoint tetap maju sehingga baris ini tidak dibaca ulang. */
+    private void recordPollError(String pollerName, ChangedRow row, RowContentException e) {
+        log.warn("Melewati baris dock_ship rusak: poller={}, id={}, changed_at={}, sebab={}",
+                pollerName, row.id(), row.changedAt(), e.getMessage());
+        String message = e.getMessage() == null ? e.getClass().getName() : e.getMessage();
+        jdbc.update(
+                "INSERT INTO integration_poll_error(poller_name,dock_ship_id,source_changed_at,error_message,created_at) "
+                        + "VALUES(?,?,?,?,NOW())",
+                pollerName, row.id(), row.changedAt(), message.substring(0, Math.min(1000, message.length())));
+    }
+
     private record Checkpoint(Timestamp lastUpdatedAt, String lastId) {}
 
-    private record ChangedRow(String id, Timestamp updatedAt, Object branchId, Object harborId) {}
+    private record ChangedRow(String id, Timestamp changedAt, Object branchId, Object harborId) {}
 }

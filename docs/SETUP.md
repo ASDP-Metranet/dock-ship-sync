@@ -150,9 +150,11 @@ mysql -h <db-cloud> -u <user> -p Core_ticketing \
 # V4 menambah indeks pada tabel bisnis dock_ship — koordinasikan dengan DBA dan lewati bila indeks setara sudah ada
 mysql -h <db-cloud> -u <user> -p Core_ticketing \
   < cloud-publisher/src/main/resources/db/migration/V4__add_dock_ship_updated_at_index.sql
+mysql -h <db-cloud> -u <user> -p Core_ticketing \
+  < cloud-publisher/src/main/resources/db/migration/V5__create_integration_poll_error.sql
 ```
 
-Tabel yang terbentuk: `integration_outbox` dengan indeks `idx_outbox_publish(status, next_attempt_at, created_at)` dan `idx_outbox_processing(status, processing_started_at)`, serta `integration_poll_checkpoint` (PK `poller_name`). V4 menambahkan indeks `idx_dock_ship_updated_at_id(updated_at, id)` pada tabel bisnis `dock_ship` (koordinasikan dengan DBA; lewati bila indeks setara sudah ada).
+Tabel yang terbentuk: `integration_outbox` dengan indeks `idx_outbox_publish(status, next_attempt_at, created_at)` dan `idx_outbox_processing(status, processing_started_at)`, `integration_poll_checkpoint` (PK `poller_name`), dan `integration_poll_error` dari V5 (baris `dock_ship` yang dilewati poller, lihat bagian 9). V4 menambahkan indeks `idx_dock_ship_updated_at_id(updated_at, id)` pada tabel bisnis `dock_ship` (koordinasikan dengan DBA; lewati bila indeks setara sudah ada).
 
 Tabel `dock_ship` **tidak** dibuat repo ini — sudah ada di `Core_ticketing` produksi.
 
@@ -263,11 +265,30 @@ Artefak identik untuk semua pelabuhan; hanya variabel yang berbeda.
 
 ## 9. Sumber event (Poller & integrasi aplikasi online)
 
-Secara default, `cloud-publisher` menjalankan **poller `updated_at`** (`DockShipChangePoller`) yang membaca perubahan tabel `dock_ship` per batch berdasarkan pasangan `(updated_at, id)` dan menyimpannya ke `integration_outbox`. Checkpoint disimpan di tabel `integration_poll_checkpoint` dan dikunci dengan `SELECT ... FOR UPDATE`, sehingga beberapa instance publisher dapat berjalan bersamaan tanpa membuat event ganda. Baris tanpa `branch_id` atau `harbor_id` dilewati (dicatat di log `WARN`) sambil tetap memajukan checkpoint agar poller tidak macet.
+Secara default, `cloud-publisher` menjalankan poller (`DockShipChangePoller`) yang membaca perubahan tabel `dock_ship` per batch dan menyimpannya ke `integration_outbox`. Poller punya dua jalur, masing-masing dengan checkpoint sendiri di `integration_poll_checkpoint`:
 
-**Prasyarat wajib poller:** kolom `dock_ship.updated_at` harus selalu berubah pada setiap `INSERT`/`UPDATE` (misalnya melalui `ON UPDATE CURRENT_TIMESTAMP` atau selalu di-set oleh aplikasi bisnis).
+| Jalur | Baris yang dibaca | Urutan | `poller_name` |
+|---|---|---|---|
+| `dock_ship` | baris dengan `updated_at` terisi | `(updated_at, id)` | `dock_ship` |
+| `dock_ship_created` | baris dengan `updated_at IS NULL` (baru dibuat, belum pernah diubah) | `(created_at, id)` | `dock_ship_created` |
 
-**Jendela lag (`POLLER_LAG_SECONDS`, default `10` detik):** poller hanya membaca baris dengan `updated_at <= NOW() - POLLER_LAG_SECONDS` agar transaksi yang belum commit atau pembaruan kedua pada detik yang sama tidak terlewat. **Risiko:** transaksi yang berjalan dan baru commit lebih lambat dari `POLLER_LAG_SECONDS` dapat terlewat oleh poller — tutup celah ini secara berkala atau saat pemulihan dengan perintah resync.
+Pada jalur `dock_ship_created`, kolom `last_updated_at` di checkpoint berisi nilai `created_at`. Setelah baris itu diubah dan `updated_at` terisi, jalur `dock_ship` mengirimnya lagi sebagai pembaruan. Baris yang `updated_at`-nya sudah terisi sejak dibuat hanya dibaca jalur `dock_ship`, jadi tidak ada event ganda.
+
+Checkpoint dikunci dengan `SELECT ... FOR UPDATE`, sehingga beberapa instance publisher dapat berjalan bersamaan tanpa membuat event ganda. Baris tanpa `branch_id` atau `harbor_id` dilewati (dicatat di log `WARN`) sambil tetap memajukan checkpoint agar poller tidak macet.
+
+**Prasyarat wajib poller:** setiap `UPDATE` pada `dock_ship` harus mengubah `updated_at` (di DDL dev sudah ada `ON UPDATE current_timestamp()`). `INSERT` tanpa `updated_at` tetap tertangkap lewat jalur `dock_ship_created`.
+
+**Jendela lag (`POLLER_LAG_SECONDS`, default `10` detik):** poller hanya membaca baris dengan `updated_at <= NOW() - POLLER_LAG_SECONDS` agar transaksi yang belum commit atau pembaruan kedua pada detik yang sama tidak terlewat. **Risiko:** transaksi yang berjalan dan baru commit lebih lambat dari `POLLER_LAG_SECONDS` dapat terlewat oleh poller — tutup celah ini secara berkala atau saat pemulihan dengan perintah resync. Jalur `dock_ship_created` memakai lag yang sama terhadap `created_at`.
+
+**Baris rusak.** Bila isi satu baris tidak bisa dipetakan ke event (misalnya `branch_id` di luar rentang Integer), poller mencatatnya di tabel `integration_poll_error`, menulis log `WARN` dengan id baris, lalu melewatinya. Baris lain di batch yang sama tetap masuk outbox dan checkpoint tetap maju, sehingga satu baris rusak tidak menghentikan pelabuhan lain. Baris itu tidak dibaca ulang; perbaiki datanya di `dock_ship`, lalu jalankan resync untuk id tersebut. Kesalahan lain, seperti gagal menulis outbox atau checkpoint dan koneksi database putus, membatalkan seluruh batch dan diulang pada siklus berikutnya.
+
+Pantau baris yang dilewati dengan:
+
+```sql
+SELECT * FROM integration_poll_error ORDER BY created_at DESC;
+```
+
+Kolom `source_changed_at` berisi `updated_at` (jalur `dock_ship`) atau `created_at` (jalur `dock_ship_created`) dari baris yang dilewati.
 
 Aplikasi bisnis tetap boleh memanggil `DockShipOutboxService.enqueueCurrentState(...)` di dalam transaksi yang sama untuk push instan; duplikat event aman karena consumer memvalidasi urutan berdasarkan `source_updated_at` dan `occurred_at`.
 
@@ -365,6 +386,8 @@ docker exec -i dss-mysql-cloud mysql -uroot -ppw Core_ticketing \
   < cloud-publisher/src/main/resources/db/migration/V3__create_integration_poll_checkpoint.sql
 docker exec -i dss-mysql-cloud mysql -uroot -ppw Core_ticketing \
   < cloud-publisher/src/main/resources/db/migration/V4__add_dock_ship_updated_at_index.sql
+docker exec -i dss-mysql-cloud mysql -uroot -ppw Core_ticketing \
+  < cloud-publisher/src/main/resources/db/migration/V5__create_integration_poll_error.sql
 
 docker exec -i dss-mysql-local mysql -uroot -ppw Core_ticketing \
   < local-consumer/src/test/resources/test-dock-ship-schema.sql
