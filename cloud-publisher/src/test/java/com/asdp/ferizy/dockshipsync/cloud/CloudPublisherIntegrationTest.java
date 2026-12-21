@@ -19,6 +19,7 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.MySQLContainer;
+import org.testcontainers.utility.DockerImageName;
 import org.testcontainers.containers.wait.strategy.Wait;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -33,7 +34,9 @@ class CloudPublisherIntegrationTest {
     static final String QUEUE = "FERIZY.DOCK_SHIP.BRANCH.001.HARBOR.010";
 
     @Container
-    static final MySQLContainer<?> mysql = new MySQLContainer<>("mysql:8.0").withDatabaseName("Core_ticketing");
+    static final MySQLContainer<?> mysql = new MySQLContainer<>(DockerImageName.parse("mariadb:10.4").asCompatibleSubstituteFor("mysql"))
+            .withDatabaseName("Core_ticketing")
+            .withEnv("TZ", "Asia/Jakarta");
 
     @Container
     static final GenericContainer<?> artemis = new GenericContainer<>("apache/activemq-artemis:2.31.2")
@@ -54,6 +57,7 @@ class CloudPublisherIntegrationTest {
         r.add("sync.stuck-check-delay-ms", () -> "3600000");
         r.add("sync.processing-timeout-seconds", () -> "60");
         r.add("sync.poller.enabled", () -> "false");
+        r.add("sync.scheduling.enabled", () -> "false");
         r.add("jms.jndi.initial-context-factory", () -> "org.apache.activemq.artemis.jndi.ActiveMQInitialContextFactory");
         r.add("jms.jndi.provider-url", () -> "tcp://" + artemis.getHost() + ":" + artemis.getMappedPort(61616));
         r.add("jms.jndi.connection-factory", () -> "ConnectionFactory");

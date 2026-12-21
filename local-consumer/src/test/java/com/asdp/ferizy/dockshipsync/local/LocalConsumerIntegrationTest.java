@@ -42,7 +42,8 @@ class LocalConsumerIntegrationTest {
     static final LocalDateTime T0 = LocalDateTime.of(2026, 12, 8, 10, 0, 0);
 
     @Container
-    static final MySQLContainer<?> mysql = new MySQLContainer<>("mysql:8.0").withDatabaseName("Core_ticketing");
+    static final MySQLContainer<?> mysql = new MySQLContainer<>("mysql:8.0").withDatabaseName("Core_ticketing")
+            .withEnv("TZ", "Asia/Jakarta");
 
     @Container
     static final GenericContainer<?> artemis = new GenericContainer<>("apache/activemq-artemis:2.31.2")
@@ -121,7 +122,7 @@ class LocalConsumerIntegrationTest {
 
         Map<String, Object> r = row(id);
         assertThat(r.get("gs_regu")).isEqualTo("A");
-        assertThat(((BigDecimal) r.get("dock_price"))).isEqualByComparingTo("1250000.00");
+        assertThat(new BigDecimal(String.valueOf(r.get("dock_price")))).isEqualByComparingTo("1250000.00");
         assertThat(jdbc.queryForObject("SELECT last_event_id FROM integration_sync_state WHERE aggregate_id=?", String.class, id))
                 .isEqualTo(e.eventId());
     }

@@ -25,4 +25,16 @@
     <!-- Testcontainers bawaan Spring Boot 3.2.1 (1.19.3) memakai Docker API lama yang ditolak Docker Engine 29+. Hanya dipakai test. -->
     <testcontainers.version>1.21.4</testcontainers.version>
   </properties>
+  <build>
+    <plugins>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-surefire-plugin</artifactId>
+        <configuration>
+          <!-- Zona waktu DB dan JVM produksi = Asia/Jakarta (PLAN-2 K5); test harus berjalan di zona yang sama -->
+          <argLine>-Duser.timezone=Asia/Jakarta</argLine>
+        </configuration>
+      </plugin>
+    </plugins>
+  </build>
 </project>
