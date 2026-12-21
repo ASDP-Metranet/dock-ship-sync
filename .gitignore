@@ -4,3 +4,11 @@ target/
 *.iml
 .env
 *.log
+
+# executor kit (output gate.py)
+reports/
+
+# e2e DB dev + EMS staging: rahasia, JAR TIBCO, dan hasil lokal
+.e2e/staging/staging.env
+.e2e/staging/lib/
+.e2e/staging/out/
