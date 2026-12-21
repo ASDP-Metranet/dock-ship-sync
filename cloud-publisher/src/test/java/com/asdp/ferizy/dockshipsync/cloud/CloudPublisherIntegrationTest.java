@@ -53,6 +53,7 @@ class CloudPublisherIntegrationTest {
         r.add("sync.publisher-delay-ms", () -> "3600000");
         r.add("sync.stuck-check-delay-ms", () -> "3600000");
         r.add("sync.processing-timeout-seconds", () -> "60");
+        r.add("sync.poller.enabled", () -> "false");
         r.add("jms.jndi.initial-context-factory", () -> "org.apache.activemq.artemis.jndi.ActiveMQInitialContextFactory");
         r.add("jms.jndi.provider-url", () -> "tcp://" + artemis.getHost() + ":" + artemis.getMappedPort(61616));
         r.add("jms.jndi.connection-factory", () -> "ConnectionFactory");

@@ -14,3 +14,10 @@ sync:
   publisher-delay-ms: ${PUBLISHER_DELAY_MS:1000}
   processing-timeout-seconds: ${PUBLISHER_PROCESSING_TIMEOUT_SECONDS:300}
   stuck-check-delay-ms: ${PUBLISHER_STUCK_CHECK_DELAY_MS:60000}
+  scheduling:
+    enabled: ${SYNC_SCHEDULING_ENABLED:true}
+  poller:
+    enabled: ${POLLER_ENABLED:true}
+    delay-ms: ${POLLER_DELAY_MS:5000}
+    lag-seconds: ${POLLER_LAG_SECONDS:10}
+    batch-size: ${POLLER_BATCH_SIZE:500}

@@ -25,7 +25,7 @@ Consumer melakukan pemeriksaan ulang `branch_id` dan `harbor_id` di dalam payloa
 ## Urutan instalasi
 
 1. Buat queue persistent untuk setiap kombinasi cabang dan pelabuhan di TIBCO EMS.
-2. Jalankan migrasi `integration_outbox` (V1, V2) di database cloud.
+2. Jalankan migrasi `integration_outbox`, `integration_poll_checkpoint`, dan indeks `dock_ship` (V1, V2, V3, V4 — koordinasikan V4 dengan DBA) di database cloud.
 3. Jalankan migrasi `integration_inbox` dan `integration_sync_state` (V1, V2) pada setiap database lokal.
 4. Konfigurasikan JNDI connection factory dan kredensial database melalui environment variable.
 5. Deploy `local-consumer` pada masing-masing server lokal.
@@ -43,6 +43,7 @@ Consumer melakukan pemeriksaan ulang `branch_id` dan `harbor_id` di dalam payloa
 
 ## Operasional
 
+- Pantau `integration_poll_checkpoint.last_updated_at`: bila tertinggal jauh dari `NOW()`, periksa apakah poller macet atau mati.
 - Pantau jumlah outbox dengan status `PENDING`, `RETRY`, dan `PROCESSING`. Baris `PROCESSING` yang melewati `PUBLISHER_PROCESSING_TIMEOUT_SECONDS` (default 300) otomatis dikembalikan ke `RETRY`.
 - Pantau baris `integration_inbox` berstatus `REJECTED` (kolom `error_message`).
 - Pantau dead-letter queue dan kegagalan validasi lokasi.

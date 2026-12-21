@@ -96,6 +96,11 @@ Aturan yang harus dipatuhi:
 | `PUBLISHER_DELAY_MS` | tidak | `1000` | `sync.publisher-delay-ms` |
 | `PUBLISHER_PROCESSING_TIMEOUT_SECONDS` | tidak | `300` | `sync.processing-timeout-seconds` |
 | `PUBLISHER_STUCK_CHECK_DELAY_MS` | tidak | `60000` | `sync.stuck-check-delay-ms` |
+| `SYNC_SCHEDULING_ENABLED` | tidak | `true` | `sync.scheduling.enabled` |
+| `POLLER_ENABLED` | tidak | `true` | `sync.poller.enabled` |
+| `POLLER_DELAY_MS` | tidak | `5000` | `sync.poller.delay-ms` |
+| `POLLER_LAG_SECONDS` | tidak | `10` | `sync.poller.lag-seconds` |
+| `POLLER_BATCH_SIZE` | tidak | `500` | `sync.poller.batch-size` |
 
 ### 4.2 local-consumer
 
@@ -123,9 +128,14 @@ mysql -h <db-cloud> -u <user> -p Core_ticketing \
   < cloud-publisher/src/main/resources/db/migration/V1__create_integration_outbox.sql
 mysql -h <db-cloud> -u <user> -p Core_ticketing \
   < cloud-publisher/src/main/resources/db/migration/V2__add_outbox_processing_started_at.sql
+mysql -h <db-cloud> -u <user> -p Core_ticketing \
+  < cloud-publisher/src/main/resources/db/migration/V3__create_integration_poll_checkpoint.sql
+# V4 menambah indeks pada tabel bisnis dock_ship — koordinasikan dengan DBA dan lewati bila indeks setara sudah ada
+mysql -h <db-cloud> -u <user> -p Core_ticketing \
+  < cloud-publisher/src/main/resources/db/migration/V4__add_dock_ship_updated_at_index.sql
 ```
 
-Tabel yang terbentuk: `integration_outbox` dengan indeks `idx_outbox_publish(status, next_attempt_at, created_at)` dan `idx_outbox_processing(status, processing_started_at)`.
+Tabel yang terbentuk: `integration_outbox` dengan indeks `idx_outbox_publish(status, next_attempt_at, created_at)` dan `idx_outbox_processing(status, processing_started_at)`, serta `integration_poll_checkpoint` (PK `poller_name`). V4 menambahkan indeks `idx_dock_ship_updated_at_id(updated_at, id)` pada tabel bisnis `dock_ship` (koordinasikan dengan DBA; lewati bila indeks setara sudah ada).
 
 Tabel `dock_ship` **tidak** dibuat repo ini — sudah ada di `Core_ticketing` produksi.
 
@@ -231,9 +241,15 @@ Artefak identik untuk semua pelabuhan; hanya variabel yang berbeda.
 
 ---
 
-## 9. Integrasi ke aplikasi online
+## 9. Sumber event (Poller & integrasi aplikasi online)
 
-Perubahan bisnis dan pembuatan outbox **wajib** satu transaksi. Jika tidak, data bisa berubah tanpa event.
+Secara default, `cloud-publisher` menjalankan **poller `updated_at`** (`DockShipChangePoller`) yang membaca perubahan tabel `dock_ship` per batch berdasarkan pasangan `(updated_at, id)` dan menyimpannya ke `integration_outbox`. Checkpoint disimpan di tabel `integration_poll_checkpoint` dan dikunci dengan `SELECT ... FOR UPDATE`, sehingga beberapa instance publisher dapat berjalan bersamaan tanpa membuat event ganda. Baris tanpa `branch_id` atau `harbor_id` dilewati (dicatat di log `WARN`) sambil tetap memajukan checkpoint agar poller tidak macet.
+
+**Prasyarat wajib poller:** kolom `dock_ship.updated_at` harus selalu berubah pada setiap `INSERT`/`UPDATE` (misalnya melalui `ON UPDATE CURRENT_TIMESTAMP` atau selalu di-set oleh aplikasi bisnis).
+
+**Jendela lag (`POLLER_LAG_SECONDS`, default `10` detik):** poller hanya membaca baris dengan `updated_at <= NOW() - POLLER_LAG_SECONDS` agar transaksi yang belum commit atau pembaruan kedua pada detik yang sama tidak terlewat. **Risiko:** transaksi yang berjalan dan baru commit lebih lambat dari `POLLER_LAG_SECONDS` dapat terlewat oleh poller — tutup celah ini secara berkala atau saat pemulihan dengan perintah resync.
+
+Aplikasi bisnis tetap boleh memanggil `DockShipOutboxService.enqueueCurrentState(...)` di dalam transaksi yang sama untuk push instan; duplikat event aman karena consumer memvalidasi urutan berdasarkan `source_updated_at` dan `occurred_at`.
 
 ```java
 @Transactional

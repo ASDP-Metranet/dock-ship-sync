@@ -17,7 +17,7 @@ Cloud DB + Outbox -> Cloud Publisher -> TIBCO EMS queue per harbor
 The repository contains three Maven modules:
 
 - `shared-contract`: versioned JSON event contract shared by both applications.
-- `cloud-publisher`: claims transactional outbox records and publishes persistent JMS messages.
+- `cloud-publisher`: polls `dock_ship` changes by `(updated_at, id)` checkpoint into `integration_outbox`, claims transactional outbox records, and publishes persistent JMS messages.
 - `local-consumer`: validates the destination harbor, deduplicates through an inbox, and upserts `dock_ship` locally.
 
 Publisher and consumer are separate deployable applications. Every harbor deploys the same consumer artifact with different `SITE_BRANCH_ID`, `SITE_HARBOR_ID`, and queue configuration.
@@ -52,7 +52,7 @@ The `dock_ship` DDL used by the tests (`src/test/resources/test-dock-ship-schema
 
 ## Database migrations
 
-- Cloud: `cloud-publisher/src/main/resources/db/migration/V1__create_integration_outbox.sql`, `V2__add_outbox_processing_started_at.sql`
+- Cloud: `cloud-publisher/src/main/resources/db/migration/V1__create_integration_outbox.sql`, `V2__add_outbox_processing_started_at.sql`, `V3__create_integration_poll_checkpoint.sql`, `V4__add_dock_ship_updated_at_index.sql` (coordinate V4 with DBA)
 - Local: `local-consumer/src/main/resources/db/migration/V1__create_integration_inbox.sql`, `V2__add_sync_state_and_inbox_error.sql`
 
 Apply the scripts with the organization's migration mechanism before starting the applications.
@@ -63,6 +63,7 @@ Panduan lengkap: [`docs/SETUP.md`](docs/SETUP.md) (tatacara setup end-to-end) da
 
 ## Important design decisions
 
+- Change capture: by default `cloud-publisher` polls `dock_ship` using a `(updated_at, id)` keyset checkpoint stored in `integration_poll_checkpoint` (locked with `SELECT ... FOR UPDATE` so multiple publisher instances do not duplicate events), deferring rows newer than `NOW() - POLLER_LAG_SECONDS` and skipping rows missing `branch_id`/`harbor_id`.
 - Synchronization is cloud-to-local only.
 - Each harbor has a dedicated persistent queue.
 - `dock_ship.id` is a `VARCHAR(100)` and is never mapped to a number.
