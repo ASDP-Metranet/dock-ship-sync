@@ -1,6 +1,6 @@
 # AGENTS.md — aturan tetap proyek dock-ship-sync
 
-Versi aturan: **DSS-R1** (2026-12-21)
+Versi aturan: **DSS-R2** (2026-12-22)
 
 Berlaku untuk semua eksekutor (Claude Code, Antigravity/Gemini, dan lainnya).
 Bila sebuah task bertentangan dengan file ini, file ini yang menang, kecuali task menulis
@@ -73,7 +73,12 @@ Output gate: <isi summary.md, utuh>
 | Queue utama consumer dibentuk dari `SITE_BRANCH_ID` + `SITE_HARBOR_ID` (`FERIZY.DOCK_SHIP.BRANCH.%03d.HARBOR.%03d`) | env `DOCK_SHIP_QUEUE` | 2026-12 (commit f3d6a05) | `DockShipQueueName.from` |
 | Sumber event = poller `(updated_at, id)` di cloud-publisher; `enqueueCurrentState` tetap boleh untuk push instan | trigger DB / CDC | 2026-12-20 | |
 | Initial load / pemulihan = resync CLI (`--sync.resync.enabled=true`) | — | 2026-12-20 | |
-| Menjalankan aplikasi dengan EMS: `java -Dloader.path=<lib> -cp <jar> org.springframework.boot.loader.launch.PropertiesLauncher` | `java -jar` (JAR TIBCO tidak ikut terbaca) | 2026-12-20 | |
+| Menjalankan aplikasi dengan EMS: `java -Duser.timezone=Asia/Jakarta -Dloader.path=<lib> -cp <jar> org.springframework.boot.loader.launch.PropertiesLauncher` | `java -jar` (JAR TIBCO tidak ikut terbaca); JVM tanpa `-Duser.timezone` | 2026-12-22 | PLAN-2 K5 |
+| Poller punya dua jalur: `dock_ship` (`updated_at`, id) dan `dock_ship_created` (`created_at`, id) untuk baris `updated_at IS NULL` | satu jalur `updated_at` saja | 2026-12-22 | PLAN-2 K1 |
+| Status outbox: `PENDING`, `PROCESSING`, `RETRY`, `PUBLISHED`, `FAILED` (batas `sync.max-retries`) | retry tanpa batas; status `DEAD`/`ERROR` | 2026-12-22 | PLAN-2 K4 |
+| Baris `dock_ship` yang isinya tidak bisa dipetakan dicatat di `integration_poll_error` lalu dilewati | satu baris rusak menghentikan poller | 2026-12-22 | PLAN-2 K2 |
+| DB dev ASDP = MariaDB 10.4.24; skema test `dock_ship` = DDL dev; test cloud-publisher di `mariadb:10.4`, local-consumer di `mysql:8.0`, semua dengan `TZ=Asia/Jakarta` | skema test "perkiraan", MySQL 8 untuk cloud | 2026-12-22 | PLAN-2 K6 |
+| Baris uji e2e: salinan baris pelabuhan `1011/348` yang dipindah ke pelabuhan uji `001/123` | salinan baris milik pelabuhan uji sendiri | 2026-12-22 | PLAN-2 K7 |
 | "DB dev" = Core_ticketing dev ASDP, peran cloud di e2e; "DB lokal" = MySQL di Mac Akbar, peran server pelabuhan | — | 2026-12-21 | PLAN-1 |
 | Broker e2e = TIBCO EMS staging ASDP; Artemis hanya untuk test otomatis dan `.e2e/up.sh` | Artemis sebagai broker e2e staging | 2026-12-21 | PLAN-1 |
 | `dock_ship.id` selalu `String` (`VARCHAR(100)`) | dipetakan ke angka | awal | |
@@ -81,8 +86,9 @@ Output gate: <isi summary.md, utuh>
 
 ## 4. Peta proyek
 
-- Stack: Java 17, Spring Boot 3.2.1 (spring-jdbc, spring-jms, Jakarta JMS lewat JNDI), MySQL 8, Maven 3.9,
-  Testcontainers (MySQL + ActiveMQ Artemis sebagai pengganti TIBCO EMS).
+- Stack: Java 17, Spring Boot 3.2.1 (spring-jdbc, spring-jms, Jakarta JMS lewat JNDI), Maven 3.9,
+  Testcontainers (MariaDB 10.4 / MySQL 8 + ActiveMQ Artemis sebagai pengganti TIBCO EMS).
+- DB: cloud (DB dev ASDP) = MariaDB 10.4.24; server pelabuhan = MySQL 8. Zona waktu DB dan JVM = Asia/Jakarta.
 - Modul: `shared-contract` (event JSON, nama queue, `JndiEnvironment`), `cloud-publisher` (poller, outbox, resync, publish JMS),
   `local-consumer` (listener per pelabuhan, inbox, sync_state, upsert `dock_ship`).
 - Migrasi SQL (dijalankan manual, tanpa Flyway): `cloud-publisher/src/main/resources/db/migration/V1..V4`,
@@ -95,9 +101,9 @@ Output gate: <isi summary.md, utuh>
 |---|---|
 | install dependensi | `mvn -B -DskipTests install` |
 | lint / format | tidak ada di proyek ini `<?>` |
-| tes unit + integrasi (butuh Docker) | `mvn -B clean verify` — 68 test (shared-contract 7, cloud-publisher 36, local-consumer 25), terakhir lulus 2026-12-20 |
+| tes unit + integrasi (butuh Docker) | `mvn -B clean verify` — 68 test per 2026-12-20 (shared-contract 7, cloud-publisher 36, local-consumer 25); bertambah di PLAN-2. Tes penerimaan: `*AcceptanceTest` di paket `acceptance` |
 | e2e lokal tanpa TIBCO | `sh .e2e/up.sh` lalu `sh .e2e/down.sh` `<?>` (belum dijalankan ulang di macOS sejak dibuat portabel) |
-| e2e DB dev + EMS staging | `.e2e/staging/` (dibuat di TASK-1-a) |
+| e2e DB dev + EMS staging | `.e2e/staging/` (dibuat di TASK-1-a); latihan lokal: `.e2e/staging/rehearsal.sh` (`up`, `run`, `down`) |
 | build JAR | `mvn -B -DskipTests package` → `*/target/*-0.1.0-SNAPSHOT.jar` |
 
 ## 5. Konvensi kode
