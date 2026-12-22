@@ -6,7 +6,8 @@
 #   apps.sh status                              baris terakhir BERJALAN=<n>
 #   apps.sh resync --id <id>
 #   apps.sh resync --harbor --since <yyyy-MM-ddTHH:mm:ss>
-# Aplikasi dijalankan dengan PropertiesLauncher (JAR TIBCO dibaca lewat -Dloader.path), bukan "java -jar".
+# Aplikasi dijalankan dengan PropertiesLauncher (JAR TIBCO dibaca lewat -Dloader.path), bukan "java -jar",
+# dan selalu dengan -Duser.timezone=Asia/Jakarta (aplikasi menolak start bila zona waktu JVM berbeda).
 set -u
 cd "$(dirname "$0")/../.." || exit 2
 # shellcheck source=lib.sh
@@ -116,7 +117,7 @@ cmd_start() { # $1=publisher|consumer
   printf '=== apps.sh start %s %s ===\n' "$app" "$(date '+%Y-%m-%dT%H:%M:%S')" >> "$log"
   (
     export_app_env "$app"
-    nohup java -Dloader.path="$EMS_LIB_DIR" -cp "$jar" org.springframework.boot.loader.launch.PropertiesLauncher \
+    nohup java -Duser.timezone=Asia/Jakarta -Dloader.path="$EMS_LIB_DIR" -cp "$jar" org.springframework.boot.loader.launch.PropertiesLauncher \
       < /dev/null >> "$log" 2>&1 &
     echo $! > "$(pid_file "$app")"
   )
@@ -190,7 +191,7 @@ cmd_resync() {
   echo "resync: log $log"
   (
     export_app_env publisher
-    java -Dloader.path="$EMS_LIB_DIR" -cp "$jar" org.springframework.boot.loader.launch.PropertiesLauncher "$@" > "$log" 2>&1
+    java -Duser.timezone=Asia/Jakarta -Dloader.path="$EMS_LIB_DIR" -cp "$jar" org.springframework.boot.loader.launch.PropertiesLauncher "$@" > "$log" 2>&1
   )
   rc=$?
   grep 'Resync selesai' "$log"

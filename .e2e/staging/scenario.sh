@@ -1,5 +1,5 @@
 #!/bin/bash
-# scenario.sh S1|S2|...|S9|all — menjalankan aksi skenario PLAN-1 §4 dan menulis out/state.env.
+# scenario.sh S1|S2|...|S10|all — menjalankan aksi skenario PLAN-1 §4 dan PLAN-2 (S10) dan menulis out/state.env.
 # Penilaian (LULUS/GAGAL) BUKAN tugas skrip ini; itu tugas check.sh.
 # Aturan tulis ke DB dev: hanya INSERT baris uji, atau UPDATE dengan WHERE id='<TEST_ID>' (dock_ship),
 # atau tulisan ke integration_outbox milik aplikasi ini. Baris milik pihak lain tidak pernah disentuh.
@@ -12,7 +12,7 @@ IDS_FILE=$OUT_DIR/test-ids.txt
 APPS="bash .e2e/staging/apps.sh"
 
 usage() {
-  echo "pemakaian: scenario.sh S1|S2|S3|S4|S5|S6|S7|S8|S9|all" >&2
+  echo "pemakaian: scenario.sh S1|S2|S3|S4|S5|S6|S7|S8|S9|S10|all" >&2
   exit 2
 }
 
@@ -283,11 +283,46 @@ s9() {
   echo "S9 selesai"
 }
 
+# Event outbox untuk id tertentu (S10); satu-satunya event harus PUBLISHED dan sudah masuk inbox lokal.
+s10_settled() { # $1=id
+  local n ev
+  n=$(dq "SELECT COUNT(*) FROM integration_outbox WHERE aggregate_id='$1'" 2>/dev/null)
+  [ "${n:-0}" -ge 1 ] 2>/dev/null || return 1
+  [ "$(dq "SELECT COUNT(*) FROM integration_outbox WHERE aggregate_id='$1' AND status<>'PUBLISHED'" 2>/dev/null)" = 0 ] || return 1
+  for ev in $(dq "SELECT event_id FROM integration_outbox WHERE aggregate_id='$1'" 2>/dev/null); do
+    inbox_exists "$ev" || return 1
+  done
+  return 0
+}
+
+# S10: baris baru dengan updated_at NULL dan created_at = sekarang (jalur dock_ship_created, PLAN-2 K1).
+# updated_at sengaja tidak diisi: mengisinya hanya menguji jalur lama.
+s10() {
+  local id src
+  src=${SOURCE_ID:-}
+  if ! safe_id "$src"; then
+    echo "GALAT: SOURCE_ID di state.env tidak valid; jalankan S1 dulu" >&2
+    return 1
+  fi
+  id=$(new_test_id) || return 1
+  register_id "$id"
+  state_set S10_ID "$id"
+  echo "S10: salin baris sumber $src menjadi baris uji $id dengan updated_at NULL"
+  sql_dev "DROP TEMPORARY TABLE IF EXISTS e2e_src; CREATE TEMPORARY TABLE e2e_src AS SELECT * FROM dock_ship WHERE id='$src'; UPDATE e2e_src SET id='$id', branch_id=$B, harbor_id=$H, updated_at=NULL, created_at=NOW(); INSERT INTO dock_ship SELECT * FROM e2e_src; DROP TEMPORARY TABLE e2e_src;" || return 1
+  if [ "$(dq "SELECT COUNT(*) FROM dock_ship WHERE id='$id' AND updated_at IS NULL")" -ne 1 ]; then
+    echo "GALAT: baris uji $id tidak terbentuk dengan updated_at NULL" >&2
+    return 1
+  fi
+  wait_for 120 "S10: event baris uji $id PUBLISHED dan masuk inbox lokal" s10_settled "$id" || return 1
+  state_set S10_EVENT_ID "$(dq "SELECT event_id FROM integration_outbox WHERE aggregate_id='$id' ORDER BY created_at, event_id LIMIT 1")"
+  echo "S10 selesai: event $(dq "SELECT event_id FROM integration_outbox WHERE aggregate_id='$id' ORDER BY created_at, event_id LIMIT 1")"
+}
+
 # ---------------------------------------------------------------- utama
 [ $# -eq 1 ] || usage
 which_sc=$1
 case "$which_sc" in
-  S[1-9]|all) ;;
+  S[1-9]|S10|all) ;;
   *) usage ;;
 esac
 
@@ -299,7 +334,7 @@ run_one() {
   local n=$1 f
   case "$n" in
     S1) f=s1 ;; S2) f=s2 ;; S3) f=s3 ;; S4) f=s4 ;; S5) f=s5 ;;
-    S6) f=s6 ;; S7) f=s7 ;; S8) f=s8 ;; S9) f=s9 ;;
+    S6) f=s6 ;; S7) f=s7 ;; S8) f=s8 ;; S9) f=s9 ;; S10) f=s10 ;;
   esac
   if [ "$n" != S1 ]; then
     if [ ! -f "$STATE_FILE" ]; then
@@ -313,7 +348,7 @@ run_one() {
 }
 
 if [ "$which_sc" = all ]; then
-  for sc in S1 S2 S3 S4 S5 S6 S7 S8 S9; do
+  for sc in S1 S2 S3 S4 S5 S6 S7 S8 S9 S10; do
     echo "===== $sc ====="
     if ! run_one "$sc"; then
       echo "BERHENTI di $sc; skenario berikutnya tidak dijalankan. Nilai dengan check.sh." >&2

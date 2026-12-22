@@ -1,7 +1,7 @@
 #!/bin/bash
 # migrate.sh — verifikasi dan penerapan migrasi (idempoten: hanya objek yang BELUM ada).
 #   migrate.sh --verify dev|local     cetak tiap objek ADA/BELUM, baris terakhir BELUM=<n> (read-only)
-#   migrate.sh dev [--with-v4]        terapkan V1–V3 cloud (V4 hanya dengan --with-v4) ke DB dev
+#   migrate.sh dev [--with-v4]        terapkan V1–V3 dan V5 cloud (V4 hanya dengan --with-v4) ke DB dev
 #   migrate.sh local                  buat dock_ship dari DDL dev bila belum ada, lalu V1–V2 lokal
 # Di TASK-1-a hanya --verify yang boleh dijalankan.
 set -u
@@ -64,6 +64,11 @@ if [ "$target" = dev ]; then
     apply_file dev "$MIG_CLOUD/V3__create_integration_poll_checkpoint.sql"
   else
     echo "LEWATI V3: integration_poll_checkpoint sudah ada"
+  fi
+  if ! db_has_table dev integration_poll_error; then
+    apply_file dev "$MIG_CLOUD/V5__create_integration_poll_error.sql"
+  else
+    echo "LEWATI V5: integration_poll_error sudah ada"
   fi
   if [ "$with_v4" -eq 1 ]; then
     if db_has_updated_index dev; then

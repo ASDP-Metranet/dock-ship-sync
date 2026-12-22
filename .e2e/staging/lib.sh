@@ -203,6 +203,7 @@ verify_objects() {
     db_has_table dev integration_outbox;                       _vo "tabel integration_outbox" $?
     db_has_column dev integration_outbox processing_started_at; _vo "kolom integration_outbox.processing_started_at" $?
     db_has_table dev integration_poll_checkpoint;               _vo "tabel integration_poll_checkpoint" $?
+    db_has_table dev integration_poll_error;                    _vo "tabel integration_poll_error" $?
     db_has_updated_index dev;                                   _vo "index dock_ship dengan kolom pertama updated_at" $?
   else
     db_has_table local dock_ship;                               _vo "tabel dock_ship" $?
