@@ -3,25 +3,21 @@ package com.asdp.ferizy.dockshipsync.cloud.acceptance;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.asdp.ferizy.dockshipsync.cloud.CloudPublisherApplication;
+import com.asdp.ferizy.dockshipsync.cloud.OracleTestDatabase;
 import java.time.Duration;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.WebApplicationType;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.testcontainers.containers.GenericContainer;
-import org.testcontainers.containers.MySQLContainer;
 import org.testcontainers.containers.wait.strategy.Wait;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
-import org.testcontainers.utility.DockerImageName;
 
 /** Tes penerimaan PLAN-2 K5: aplikasi menolak start bila zona waktu JVM tidak sama dengan sync.expected-time-zone. */
 @Testcontainers
 class CloudTimeZoneGuardAcceptanceTest {
-    @Container
-    static final MySQLContainer<?> mysql = new MySQLContainer<>(DockerImageName.parse("mariadb:10.4").asCompatibleSubstituteFor("mysql"))
-            .withDatabaseName("Core_ticketing")
-            .withEnv("TZ", "Asia/Jakarta");
+    static final OracleTestDatabase.Schema DB = OracleTestDatabase.schema("T_CLOUD_TZ");
 
     @Container
     static final GenericContainer<?> artemis = new GenericContainer<>("apache/activemq-artemis:2.31.2")
@@ -39,16 +35,12 @@ class CloudTimeZoneGuardAcceptanceTest {
                     // Argumen baris perintah dipakai karena prioritasnya mengalahkan application.yml;
                     // properties() di builder hanya properti bawaan berprioritas terendah.
                     .run(
-                            "--spring.datasource.url=" + mysql.getJdbcUrl(),
-                            "--spring.datasource.username=" + mysql.getUsername(),
-                            "--spring.datasource.password=" + mysql.getPassword(),
+                            "--spring.datasource.url=" + DB.url(),
+                            "--spring.datasource.username=" + DB.user(),
+                            "--spring.datasource.password=" + DB.password(),
                             "--spring.sql.init.mode=always",
-                            "--spring.sql.init.schema-locations=classpath:test-dock-ship-schema.sql,"
-                                    + "classpath:db/migration/V1__create_integration_outbox.sql,"
-                                    + "classpath:db/migration/V2__add_outbox_processing_started_at.sql,"
-                                    + "classpath:db/migration/V3__create_integration_poll_checkpoint.sql,"
-                                    + "classpath:db/migration/V4__add_dock_ship_updated_at_index.sql,"
-                                    + "classpath:db/migration/V5__create_integration_poll_error.sql",
+                            "--spring.sql.init.separator=/",
+                            "--spring.sql.init.schema-locations=" + OracleTestDatabase.ALL_SCRIPTS,
                             "--jms.jndi.initial-context-factory=org.apache.activemq.artemis.jndi.ActiveMQInitialContextFactory",
                             "--jms.jndi.provider-url=tcp://" + artemis.getHost() + ":" + artemis.getMappedPort(61616),
                             "--jms.jndi.connection-factory=ConnectionFactory",

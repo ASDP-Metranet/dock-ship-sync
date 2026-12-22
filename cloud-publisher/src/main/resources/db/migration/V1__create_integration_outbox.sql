@@ -1,16 +1,23 @@
-CREATE TABLE integration_outbox (
-  event_id VARCHAR(36) NOT NULL,
-  aggregate_id VARCHAR(100) NOT NULL,
-  branch_id INT NULL,
-  harbor_id INT NULL,
-  destination_queue VARCHAR(180) NOT NULL,
-  payload JSON NOT NULL,
-  status VARCHAR(20) NOT NULL,
-  retry_count INT NOT NULL DEFAULT 0,
-  next_attempt_at DATETIME NOT NULL,
-  created_at DATETIME NOT NULL,
-  published_at DATETIME NULL,
-  last_error VARCHAR(1000) NULL,
-  PRIMARY KEY (event_id),
-  KEY idx_outbox_publish (status, next_attempt_at, created_at)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+-- Outbox event dock_ship. processing_started_at dipakai untuk mengembalikan baris yang tertahan di status PROCESSING.
+CREATE TABLE IF NOT EXISTS integration_outbox (
+  event_id VARCHAR2(36 CHAR) NOT NULL,
+  aggregate_id VARCHAR2(100 CHAR) NOT NULL,
+  branch_id NUMBER(10),
+  harbor_id NUMBER(10),
+  destination_queue VARCHAR2(180 CHAR) NOT NULL,
+  payload CLOB NOT NULL,
+  status VARCHAR2(20 CHAR) NOT NULL,
+  retry_count NUMBER(10) DEFAULT 0 NOT NULL,
+  next_attempt_at TIMESTAMP(0) NOT NULL,
+  created_at TIMESTAMP(0) NOT NULL,
+  published_at TIMESTAMP(0),
+  last_error VARCHAR2(1000 CHAR),
+  processing_started_at TIMESTAMP(0),
+  CONSTRAINT pk_integration_outbox PRIMARY KEY (event_id),
+  CONSTRAINT ck_outbox_payload_json CHECK (payload IS JSON)
+)
+/
+CREATE INDEX IF NOT EXISTS idx_outbox_publish ON integration_outbox (status, next_attempt_at, created_at)
+/
+CREATE INDEX IF NOT EXISTS idx_outbox_processing ON integration_outbox (status, processing_started_at)
+/

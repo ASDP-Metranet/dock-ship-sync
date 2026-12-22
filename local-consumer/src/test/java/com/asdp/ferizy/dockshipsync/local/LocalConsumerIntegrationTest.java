@@ -25,13 +25,12 @@ import org.springframework.jms.core.JmsTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.containers.GenericContainer;
-import org.testcontainers.containers.MySQLContainer;
 import org.testcontainers.containers.wait.strategy.Wait;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 /**
- * Menjalankan local-consumer sungguhan terhadap MySQL dan ActiveMQ Artemis (Jakarta JMS lewat JNDI,
+ * Menjalankan local-consumer sungguhan terhadap Oracle Free 23ai dan ActiveMQ Artemis (Jakarta JMS lewat JNDI,
  * pengganti TIBCO EMS). Situs test: branch 1, harbor 10.
  */
 @Testcontainers
@@ -40,10 +39,7 @@ class LocalConsumerIntegrationTest {
     static final String QUEUE = "FERIZY.DOCK_SHIP.BRANCH.001.HARBOR.010";
     static final String ERROR_QUEUE = "FERIZY.DOCK_SHIP.ERROR.BRANCH.001.HARBOR.010";
     static final LocalDateTime T0 = LocalDateTime.of(2026, 12, 8, 10, 0, 0);
-
-    @Container
-    static final MySQLContainer<?> mysql = new MySQLContainer<>("mysql:8.0").withDatabaseName("Core_ticketing")
-            .withEnv("TZ", "Asia/Jakarta");
+    static final OracleTestDatabase.Schema DB = OracleTestDatabase.schema("T_LOCAL_CON");
 
     @Container
     static final GenericContainer<?> artemis = new GenericContainer<>("apache/activemq-artemis:2.31.2")
@@ -53,13 +49,7 @@ class LocalConsumerIntegrationTest {
 
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry r) {
-        r.add("spring.datasource.url", mysql::getJdbcUrl);
-        r.add("spring.datasource.username", mysql::getUsername);
-        r.add("spring.datasource.password", mysql::getPassword);
-        r.add("spring.sql.init.mode", () -> "always");
-        r.add("spring.sql.init.schema-locations", () -> "classpath:test-dock-ship-schema.sql,"
-                + "classpath:db/migration/V1__create_integration_inbox.sql,"
-                + "classpath:db/migration/V2__add_sync_state_and_inbox_error.sql");
+        OracleTestDatabase.register(r, DB, OracleTestDatabase.ALL_SCRIPTS);
         r.add("site.branch-id", () -> "1");
         r.add("site.harbor-id", () -> "10");
         r.add("sync.error-queue", () -> ERROR_QUEUE);
@@ -100,7 +90,14 @@ class LocalConsumerIntegrationTest {
     }
 
     Map<String, Object> row(String id) {
-        return jdbc.queryForMap("SELECT * FROM dock_ship WHERE id=?", id);
+        Map<String, Object> m = jdbc.queryForMap("SELECT * FROM dock_ship WHERE id=?", id);
+        if (m.get("approve_manifest") instanceof Number n) {
+            m.put("approve_manifest", n.intValue());
+        }
+        if (m.get("tootlip") instanceof Number n) {
+            m.put("tootlip", n.intValue());
+        }
+        return m;
     }
 
     void awaitInbox(String eventId, String status) {

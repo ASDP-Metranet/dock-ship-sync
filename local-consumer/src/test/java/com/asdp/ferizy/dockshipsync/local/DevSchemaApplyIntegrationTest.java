@@ -22,23 +22,19 @@ import org.springframework.jms.core.JmsTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.containers.GenericContainer;
-import org.testcontainers.containers.MySQLContainer;
 import org.testcontainers.containers.wait.strategy.Wait;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 /**
- * Membuktikan nilai kolom bertipe khusus DDL dev (date, timestamp, double) tidak berubah saat consumer
+ * Membuktikan nilai kolom bertipe khusus DDL Oracle (NUMBER, TIMESTAMP) tidak berubah saat consumer
  * menulis event ke dock_ship. Situs test: branch 1, harbor 10.
  */
 @Testcontainers
 @SpringBootTest
 class DevSchemaApplyIntegrationTest {
     static final String QUEUE = "FERIZY.DOCK_SHIP.BRANCH.001.HARBOR.010";
-
-    @Container
-    static final MySQLContainer<?> mysql = new MySQLContainer<>("mysql:8.0").withDatabaseName("Core_ticketing")
-            .withEnv("TZ", "Asia/Jakarta");
+    static final OracleTestDatabase.Schema DB = OracleTestDatabase.schema("T_LOCAL_DEV");
 
     @Container
     static final GenericContainer<?> artemis = new GenericContainer<>("apache/activemq-artemis:2.31.2")
@@ -48,13 +44,7 @@ class DevSchemaApplyIntegrationTest {
 
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry r) {
-        r.add("spring.datasource.url", mysql::getJdbcUrl);
-        r.add("spring.datasource.username", mysql::getUsername);
-        r.add("spring.datasource.password", mysql::getPassword);
-        r.add("spring.sql.init.mode", () -> "always");
-        r.add("spring.sql.init.schema-locations", () -> "classpath:test-dock-ship-schema.sql,"
-                + "classpath:db/migration/V1__create_integration_inbox.sql,"
-                + "classpath:db/migration/V2__add_sync_state_and_inbox_error.sql");
+        OracleTestDatabase.register(r, DB, OracleTestDatabase.ALL_SCRIPTS);
         r.add("site.branch-id", () -> "1");
         r.add("site.harbor-id", () -> "10");
         r.add("sync.error-queue", () -> "FERIZY.DOCK_SHIP.ERROR.BRANCH.001.HARBOR.010");
@@ -85,8 +75,8 @@ class DevSchemaApplyIntegrationTest {
             assertThat(s).containsExactly("SUCCESS");
         });
 
-        Map<String, Object> r = jdbc.queryForMap("SELECT DATE_FORMAT(created_at,'%Y-%m-%d %H:%i:%s') AS created_at, "
-                + "DATE_FORMAT(dock_time,'%Y-%m-%d %H:%i:%s') AS dock_time, gs_rekap, dock_price FROM dock_ship WHERE id=?", id);
+        Map<String, Object> r = jdbc.queryForMap("SELECT TO_CHAR(created_at,'YYYY-MM-DD HH24:MI:SS') AS created_at, "
+                + "TO_CHAR(dock_time,'YYYY-MM-DD HH24:MI:SS') AS dock_time, TO_CHAR(gs_rekap,'YYYY-MM-DD') AS gs_rekap, dock_price FROM dock_ship WHERE id=?", id);
         assertThat(r.get("created_at")).isEqualTo("2026-12-17 07:00:00");
         assertThat(r.get("dock_time")).isEqualTo("2026-12-17 08:00:00");
         assertThat(String.valueOf(r.get("gs_rekap"))).isEqualTo("2026-12-17");

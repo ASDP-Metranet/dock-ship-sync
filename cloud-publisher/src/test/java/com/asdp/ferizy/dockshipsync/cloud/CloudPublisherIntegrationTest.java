@@ -18,25 +18,19 @@ import org.springframework.jms.core.JmsTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.containers.GenericContainer;
-import org.testcontainers.containers.MySQLContainer;
-import org.testcontainers.utility.DockerImageName;
 import org.testcontainers.containers.wait.strategy.Wait;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 /**
- * Menjalankan cloud-publisher sungguhan terhadap MySQL dan ActiveMQ Artemis (Jakarta JMS lewat JNDI,
+ * Menjalankan cloud-publisher sungguhan terhadap Oracle Free 23ai dan ActiveMQ Artemis (Jakarta JMS lewat JNDI,
  * pengganti TIBCO EMS). Scheduler dibuat sangat jarang agar test memanggil publishBatch/requeueStuck sendiri.
  */
 @Testcontainers
 @SpringBootTest
 class CloudPublisherIntegrationTest {
     static final String QUEUE = "FERIZY.DOCK_SHIP.BRANCH.001.HARBOR.010";
-
-    @Container
-    static final MySQLContainer<?> mysql = new MySQLContainer<>(DockerImageName.parse("mariadb:10.4").asCompatibleSubstituteFor("mysql"))
-            .withDatabaseName("Core_ticketing")
-            .withEnv("TZ", "Asia/Jakarta");
+    static final OracleTestDatabase.Schema DB = OracleTestDatabase.schema("T_CLOUD_PUB");
 
     @Container
     static final GenericContainer<?> artemis = new GenericContainer<>("apache/activemq-artemis:2.31.2")
@@ -46,13 +40,7 @@ class CloudPublisherIntegrationTest {
 
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry r) {
-        r.add("spring.datasource.url", mysql::getJdbcUrl);
-        r.add("spring.datasource.username", mysql::getUsername);
-        r.add("spring.datasource.password", mysql::getPassword);
-        r.add("spring.sql.init.mode", () -> "always");
-        r.add("spring.sql.init.schema-locations", () -> "classpath:test-dock-ship-schema.sql,"
-                + "classpath:db/migration/V1__create_integration_outbox.sql,"
-                + "classpath:db/migration/V2__add_outbox_processing_started_at.sql");
+        OracleTestDatabase.register(r, DB, OracleTestDatabase.ALL_SCRIPTS);
         r.add("sync.publisher-delay-ms", () -> "3600000");
         r.add("sync.stuck-check-delay-ms", () -> "3600000");
         r.add("sync.processing-timeout-seconds", () -> "60");
@@ -73,12 +61,16 @@ class CloudPublisherIntegrationTest {
         jdbc.update("""
                 INSERT INTO dock_ship (id,branch_id,harbor_id,route_id,ship_id,dock_id,dock_price,ship_grt,bea_call,bea_sandar,bea_kepil,
                   gs_shift,gs_regu,dock_time,created_at,updated_at,id_pkk,approve_manifest,tootlip)
-                VALUES (?,1,10,1001,25,4,1250000.00,850.50,1,425000.00,0,'1','A','2026-12-08 08:00:00','2026-12-08 07:00:00','2026-12-08 10:29:58','PKK-1',?,0)
+                VALUES (?,1,10,1001,25,4,1250000.00,850.50,1,425000.00,0,'1','A',TIMESTAMP '2026-12-08 08:00:00',TIMESTAMP '2026-12-08 07:00:00',TIMESTAMP '2026-12-08 10:29:58','PKK-1',?,0)
                 """, id, approveManifest);
     }
 
     Map<String, Object> outboxRow(String eventId) {
-        return jdbc.queryForMap("SELECT * FROM integration_outbox WHERE event_id=?", eventId);
+        Map<String, Object> row = jdbc.queryForMap("SELECT * FROM integration_outbox WHERE event_id=?", eventId);
+        if (row.get("retry_count") instanceof Number n) {
+            row.put("retry_count", n.intValue());
+        }
+        return row;
     }
 
     @Test
@@ -114,15 +106,13 @@ class CloudPublisherIntegrationTest {
     @Test
     void stuckProcessingRowIsRequeued() {
         String eventId = UUID.randomUUID().toString();
-        jdbc.update("""
-                INSERT INTO integration_outbox(event_id,aggregate_id,branch_id,harbor_id,destination_queue,payload,status,created_at,next_attempt_at,processing_started_at)
-                VALUES (?,'stuck',1,10,?,'{}','PROCESSING',NOW(),NOW(),DATE_SUB(NOW(), INTERVAL 1 HOUR))
-                """, eventId, QUEUE);
+        jdbc.update("INSERT INTO integration_outbox(event_id,aggregate_id,branch_id,harbor_id,destination_queue,payload,status,created_at,next_attempt_at,processing_started_at) "
+                + "VALUES (?,'stuck',1,10,?,'{}','PROCESSING'," + OracleTestDatabase.NOW_WIB + "," + OracleTestDatabase.NOW_WIB + ","
+                + OracleTestDatabase.NOW_WIB + " - NUMTODSINTERVAL(3600, 'SECOND'))", eventId, QUEUE);
         String freshId = UUID.randomUUID().toString();
-        jdbc.update("""
-                INSERT INTO integration_outbox(event_id,aggregate_id,branch_id,harbor_id,destination_queue,payload,status,created_at,next_attempt_at,processing_started_at)
-                VALUES (?,'fresh',1,10,?,'{}','PROCESSING',NOW(),NOW(),NOW())
-                """, freshId, QUEUE);
+        jdbc.update("INSERT INTO integration_outbox(event_id,aggregate_id,branch_id,harbor_id,destination_queue,payload,status,created_at,next_attempt_at,processing_started_at) "
+                + "VALUES (?,'fresh',1,10,?,'{}','PROCESSING'," + OracleTestDatabase.NOW_WIB + "," + OracleTestDatabase.NOW_WIB + "," + OracleTestDatabase.NOW_WIB + ")",
+                freshId, QUEUE);
 
         publisher.requeueStuck();
 
@@ -133,11 +123,10 @@ class CloudPublisherIntegrationTest {
     @Test
     void publishFailureMovesRowToRetryWithBackoff() {
         String eventId = UUID.randomUUID().toString();
-        // Nama queue tidak valid untuk Artemis tidak mudah dibuat; gunakan destination kosong agar convertAndSend gagal.
-        jdbc.update("""
-                INSERT INTO integration_outbox(event_id,aggregate_id,branch_id,harbor_id,destination_queue,payload,status,created_at,next_attempt_at)
-                VALUES (?,'fail',1,10,'','{}','PENDING',DATE_SUB(NOW(), INTERVAL 1 DAY),NOW())
-                """, eventId);
+        // FQQN '::' tidak valid di Artemis sehingga convertAndSend gagal tanpa melanggar NOT NULL di Oracle.
+        jdbc.update("INSERT INTO integration_outbox(event_id,aggregate_id,branch_id,harbor_id,destination_queue,payload,status,created_at,next_attempt_at) "
+                + "VALUES (?,'fail',1,10,'::','{}','PENDING'," + OracleTestDatabase.NOW_WIB + " - NUMTODSINTERVAL(86400, 'SECOND')," + OracleTestDatabase.NOW_WIB + ")",
+                eventId);
 
         publisher.publishBatch();
 

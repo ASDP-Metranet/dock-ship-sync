@@ -11,31 +11,14 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
-import org.testcontainers.containers.MySQLContainer;
-import org.testcontainers.utility.DockerImageName;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
-@Testcontainers
 @SpringBootTest
 class DockShipResyncIntegrationTest {
-
-    @Container
-    static final MySQLContainer<?> mysql = new MySQLContainer<>(DockerImageName.parse("mariadb:10.4").asCompatibleSubstituteFor("mysql"))
-            .withDatabaseName("Core_ticketing")
-            .withEnv("TZ", "Asia/Jakarta");
+    static final OracleTestDatabase.Schema DB = OracleTestDatabase.schema("T_RESYNC");
 
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry r) {
-        r.add("spring.datasource.url", mysql::getJdbcUrl);
-        r.add("spring.datasource.username", mysql::getUsername);
-        r.add("spring.datasource.password", mysql::getPassword);
-        r.add("spring.sql.init.mode", () -> "always");
-        r.add("spring.sql.init.schema-locations", () -> "classpath:test-dock-ship-schema.sql,"
-                + "classpath:db/migration/V1__create_integration_outbox.sql,"
-                + "classpath:db/migration/V2__add_outbox_processing_started_at.sql,"
-                + "classpath:db/migration/V3__create_integration_poll_checkpoint.sql,"
-                + "classpath:db/migration/V4__add_dock_ship_updated_at_index.sql");
+        OracleTestDatabase.register(r, DB, OracleTestDatabase.ALL_SCRIPTS);
         r.add("sync.scheduling.enabled", () -> "false");
         r.add("sync.poller.enabled", () -> "false");
         r.add("sync.resync.batch-size", () -> "2");
@@ -57,16 +40,16 @@ class DockShipResyncIntegrationTest {
         jdbc.update("""
                 INSERT INTO dock_ship (id,branch_id,harbor_id,route_id,ship_id,dock_id,dock_price,ship_grt,bea_call,bea_sandar,bea_kepil,
                   gs_shift,gs_regu,dock_time,created_at,updated_at,id_pkk,approve_manifest,tootlip)
-                VALUES (?,?,?,1001,25,4,1250000.00,850.50,1,425000.00,0,'1','A','2026-12-08 08:00:00','2026-12-08 07:00:00',""" + updatedAtSql + ",'PKK-1',1,0)",
+                VALUES (?,?,?,1001,25,4,1250000.00,850.50,1,425000.00,0,'1','A',TIMESTAMP '2026-12-08 08:00:00',TIMESTAMP '2026-12-08 07:00:00',""" + updatedAtSql + ",'PKK-1',1,0)",
                 id, branchId, harborId);
     }
 
     @Test
     void resyncsAllRowsOfOneHarborAcrossBatches() {
-        insertDockShip("h10-a", 1, 10, "'2020-01-01 00:00:00'");
+        insertDockShip("h10-a", 1, 10, "TIMESTAMP '2020-01-01 00:00:00'");
         insertDockShip("h10-b", 1, 10, "NULL");
-        insertDockShip("h10-c", 1, 10, "'2020-01-02 00:00:00'");
-        insertDockShip("h11-a", 1, 11, "'2020-01-01 00:00:00'");
+        insertDockShip("h10-c", 1, 10, "TIMESTAMP '2020-01-02 00:00:00'");
+        insertDockShip("h11-a", 1, 11, "TIMESTAMP '2020-01-01 00:00:00'");
 
         assertThat(service.resync(new ResyncRequest(null, 1, 10, null))).isEqualTo(3);
         assertThat(jdbc.queryForList("SELECT DISTINCT destination_queue FROM integration_outbox", String.class))
@@ -77,8 +60,8 @@ class DockShipResyncIntegrationTest {
 
     @Test
     void updatedSinceFiltersOlderRows() {
-        insertDockShip("old-row", 1, 10, "'2020-01-01 00:00:00'");
-        insertDockShip("new-row", 1, 10, "'2020-02-01 00:00:00'");
+        insertDockShip("old-row", 1, 10, "TIMESTAMP '2020-01-01 00:00:00'");
+        insertDockShip("new-row", 1, 10, "TIMESTAMP '2020-02-01 00:00:00'");
 
         assertThat(service.resync(new ResyncRequest(null, 1, 10, LocalDateTime.of(2020, 1, 15, 0, 0)))).isEqualTo(1);
         assertThat(jdbc.queryForList("SELECT aggregate_id FROM integration_outbox", String.class))
@@ -87,7 +70,7 @@ class DockShipResyncIntegrationTest {
 
     @Test
     void singleIdResyncEnqueuesOneEvent() {
-        insertDockShip("single-1", 1, 10, "'2020-01-01 00:00:00'");
+        insertDockShip("single-1", 1, 10, "TIMESTAMP '2020-01-01 00:00:00'");
 
         assertThat(service.resync(new ResyncRequest("single-1", null, null, null))).isEqualTo(1);
         assertThat(jdbc.queryForList("SELECT aggregate_id FROM integration_outbox", String.class))

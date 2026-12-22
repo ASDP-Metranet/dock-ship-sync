@@ -1,3 +1,4 @@
 -- Indeks untuk query poller berdasarkan (updated_at, id) pada tabel bisnis dock_ship.
--- Koordinasikan dengan DBA sebelum menerapkan di produksi; lewati bila indeks setara sudah ada.
-ALTER TABLE dock_ship ADD KEY idx_dock_ship_updated_at_id (updated_at, id);
+-- Di produksi, koordinasikan dengan DBA sebelum menerapkan; lewati bila indeks setara sudah ada.
+CREATE INDEX IF NOT EXISTS idx_dock_ship_updated_at_id ON dock_ship (updated_at, id)
+/

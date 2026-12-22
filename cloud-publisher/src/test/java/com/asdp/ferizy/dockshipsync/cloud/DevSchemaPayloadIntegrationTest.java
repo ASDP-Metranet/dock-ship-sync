@@ -16,23 +16,18 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.containers.GenericContainer;
-import org.testcontainers.containers.MySQLContainer;
 import org.testcontainers.containers.wait.strategy.Wait;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
-import org.testcontainers.utility.DockerImageName;
 
 /**
- * Membuktikan nilai kolom bertipe khusus DDL dev (zerofill, date, timestamp, double) tidak berubah
+ * Membuktikan nilai kolom bertipe khusus DDL Oracle (NUMBER, TIMESTAMP, CLOB) tidak berubah
  * saat dibaca publisher menjadi payload outbox. Baris diisi dengan literal SQL, bukan lewat kode aplikasi.
  */
 @Testcontainers
 @SpringBootTest
 class DevSchemaPayloadIntegrationTest {
-    @Container
-    static final MySQLContainer<?> mysql = new MySQLContainer<>(DockerImageName.parse("mariadb:10.4").asCompatibleSubstituteFor("mysql"))
-            .withDatabaseName("Core_ticketing")
-            .withEnv("TZ", "Asia/Jakarta");
+    static final OracleTestDatabase.Schema DB = OracleTestDatabase.schema("T_DEV_PAYLOAD");
 
     @Container
     static final GenericContainer<?> artemis = new GenericContainer<>("apache/activemq-artemis:2.31.2")
@@ -42,13 +37,7 @@ class DevSchemaPayloadIntegrationTest {
 
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry r) {
-        r.add("spring.datasource.url", mysql::getJdbcUrl);
-        r.add("spring.datasource.username", mysql::getUsername);
-        r.add("spring.datasource.password", mysql::getPassword);
-        r.add("spring.sql.init.mode", () -> "always");
-        r.add("spring.sql.init.schema-locations", () -> "classpath:test-dock-ship-schema.sql,"
-                + "classpath:db/migration/V1__create_integration_outbox.sql,"
-                + "classpath:db/migration/V2__add_outbox_processing_started_at.sql");
+        OracleTestDatabase.register(r, DB, OracleTestDatabase.ALL_SCRIPTS);
         r.add("sync.publisher-delay-ms", () -> "3600000");
         r.add("sync.stuck-check-delay-ms", () -> "3600000");
         r.add("sync.poller.enabled", () -> "false");
@@ -67,13 +56,14 @@ class DevSchemaPayloadIntegrationTest {
         String id = "dev-" + UUID.randomUUID();
         jdbc.update("INSERT INTO dock_ship (id,branch_id,harbor_id,route_id,ship_id,dock_id,dock_price,ship_grt,bea_call,bea_sandar,"
                 + "bea_kepil,gs_shift,gs_regu,gs_rekap,dock_time,created_at,updated_at,id_pkk,approve_manifest,tootlip) VALUES "
-                + "('" + id + "',1,123,1001,25,4,1250000.5,850.50,1,425000.00,0,'1','A','2026-12-17',"
-                + "'2026-12-17 08:00:00','2026-12-17 07:00:00','2026-12-17 10:29:58','PKK-1',1,0)");
+                + "('" + id + "',1,123,1001,25,4,1250000.5,850.50,1,425000.00,0,'1','A',TIMESTAMP '2026-12-17 00:00:00',"
+                + "TIMESTAMP '2026-12-17 08:00:00',TIMESTAMP '2026-12-17 07:00:00',TIMESTAMP '2026-12-17 10:29:58','PKK-1',1,0)");
 
         String eventId = outbox.enqueueCurrentState(id, DockShipEventType.UPSERT);
 
-        Map<String, Object> row = jdbc.queryForMap("SELECT destination_queue, payload FROM integration_outbox WHERE event_id=?", eventId);
-        DockShipEvent event = json.readValue((String) row.get("payload"), DockShipEvent.class);
+        Map<String, Object> row = jdbc.queryForMap("SELECT destination_queue FROM integration_outbox WHERE event_id=?", eventId);
+        String payloadJson = jdbc.queryForObject("SELECT payload FROM integration_outbox WHERE event_id=?", String.class, eventId);
+        DockShipEvent event = json.readValue(payloadJson, DockShipEvent.class);
 
         assertThat(event.data().branchId()).isEqualTo(1);
         assertThat(event.data().harborId()).isEqualTo(123);

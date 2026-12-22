@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.asdp.ferizy.dockshipsync.cloud.DockShipChangePoller;
+import com.asdp.ferizy.dockshipsync.cloud.OracleTestDatabase;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
@@ -13,40 +14,22 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
-import org.testcontainers.containers.MySQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
-import org.testcontainers.utility.DockerImageName;
 
 /**
- * Tes penerimaan PLAN-2 K2: baris rusak (branch_id di luar rentang Integer) dicatat dan dilewati,
+ * Tes penerimaan PLAN-2 K2: baris rusak (ship_id di luar rentang Integer) dicatat dan dilewati,
  * sedangkan kegagalan infrastruktur me-rollback batch.
  */
-@Testcontainers
 @SpringBootTest(classes = com.asdp.ferizy.dockshipsync.cloud.CloudPublisherApplication.class)
 class PoisonRowAcceptanceTest {
     static final String MAIN = "dock_ship";
     static final String CREATED = "dock_ship_created";
-    /** Muat di INT UNSIGNED, tetapi melebihi Integer.MAX_VALUE. */
-    static final long BRANCH_DI_LUAR_RENTANG = 4_000_000_000L;
-
-    @Container
-    static final MySQLContainer<?> mysql = new MySQLContainer<>(DockerImageName.parse("mariadb:10.4").asCompatibleSubstituteFor("mysql"))
-            .withDatabaseName("Core_ticketing")
-            .withEnv("TZ", "Asia/Jakarta");
+    /** Muat di NUMBER(10), tetapi melebihi Integer.MAX_VALUE. */
+    static final long SHIP_ID_DI_LUAR_RENTANG = 4_000_000_000L;
+    static final OracleTestDatabase.Schema DB = OracleTestDatabase.schema("T_POISON_ROW");
 
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry r) {
-        r.add("spring.datasource.url", mysql::getJdbcUrl);
-        r.add("spring.datasource.username", mysql::getUsername);
-        r.add("spring.datasource.password", mysql::getPassword);
-        r.add("spring.sql.init.mode", () -> "always");
-        r.add("spring.sql.init.schema-locations", () -> "classpath:test-dock-ship-schema.sql,"
-                + "classpath:db/migration/V1__create_integration_outbox.sql,"
-                + "classpath:db/migration/V2__add_outbox_processing_started_at.sql,"
-                + "classpath:db/migration/V3__create_integration_poll_checkpoint.sql,"
-                + "classpath:db/migration/V4__add_dock_ship_updated_at_index.sql,"
-                + "classpath:db/migration/V5__create_integration_poll_error.sql");
+        OracleTestDatabase.register(r, DB, OracleTestDatabase.ALL_SCRIPTS);
         r.add("sync.scheduling.enabled", () -> "false");
         r.add("sync.poller.lag-seconds", () -> "0");
         r.add("sync.poller.batch-size", () -> "10");
@@ -63,34 +46,35 @@ class PoisonRowAcceptanceTest {
         jdbc.update("DELETE FROM dock_ship");
         jdbc.update("DELETE FROM integration_outbox");
         jdbc.update("DELETE FROM integration_poll_error");
+        jdbc.update("DELETE FROM integration_poll_checkpoint");
         setCheckpoint(MAIN);
         setCheckpoint(CREATED);
     }
 
     void setCheckpoint(String name) {
-        jdbc.update("REPLACE INTO integration_poll_checkpoint(poller_name,last_updated_at,last_id,updated_at) "
-                + "VALUES(?,'2020-01-01 00:00:00','',NOW())", name);
+        jdbc.update("INSERT INTO integration_poll_checkpoint(poller_name,last_updated_at,last_id,updated_at) "
+                + "VALUES(?,TIMESTAMP '2020-01-01 00:00:00',' '," + OracleTestDatabase.NOW_WIB + ")", name);
     }
 
-    void insertDockShip(String id, long branchId, String createdAtSql, String updatedAtSql) {
+    void insertDockShip(String id, long shipId, String createdAtSql, String updatedAtSql) {
         jdbc.update("INSERT INTO dock_ship (id,branch_id,harbor_id,route_id,ship_id,dock_id,dock_price,ship_grt,bea_call,bea_sandar,bea_kepil,"
                 + "gs_shift,gs_regu,dock_time,created_at,updated_at,id_pkk,approve_manifest,tootlip) "
-                + "VALUES (?,?,10,1001,25,4,1250000.00,850.50,1,425000.00,0,'1','A','2020-01-01 08:00:00',"
-                + createdAtSql + "," + updatedAtSql + ",'PKK-1',1,0)", id, branchId);
+                + "VALUES (?,1,10,1001,?,4,1250000.00,850.50,1,425000.00,0,'1','A',TIMESTAMP '2020-01-01 08:00:00',"
+                + createdAtSql + "," + updatedAtSql + ",'PKK-1',1,0)", id, shipId);
     }
 
     /** Tiga baris berurutan pada jalur dock_ship (updated_at terisi). */
     void insertOnMainStream() {
-        insertDockShip("ok1", 1, "'2020-01-01 07:00:00'", "'2020-01-02 10:00:00'");
-        insertDockShip("rusak", BRANCH_DI_LUAR_RENTANG, "'2020-01-01 07:00:00'", "'2020-01-02 10:01:00'");
-        insertDockShip("ok2", 1, "'2020-01-01 07:00:00'", "'2020-01-02 10:02:00'");
+        insertDockShip("ok1", 25, "TIMESTAMP '2020-01-01 07:00:00'", "TIMESTAMP '2020-01-02 10:00:00'");
+        insertDockShip("rusak", SHIP_ID_DI_LUAR_RENTANG, "TIMESTAMP '2020-01-01 07:00:00'", "TIMESTAMP '2020-01-02 10:01:00'");
+        insertDockShip("ok2", 25, "TIMESTAMP '2020-01-01 07:00:00'", "TIMESTAMP '2020-01-02 10:02:00'");
     }
 
     /** Tiga baris berurutan pada jalur dock_ship_created (updated_at NULL). */
     void insertOnCreatedStream() {
-        insertDockShip("ok1", 1, "'2020-01-02 10:00:00'", "NULL");
-        insertDockShip("rusak", BRANCH_DI_LUAR_RENTANG, "'2020-01-02 10:01:00'", "NULL");
-        insertDockShip("ok2", 1, "'2020-01-02 10:02:00'", "NULL");
+        insertDockShip("ok1", 25, "TIMESTAMP '2020-01-02 10:00:00'", "NULL");
+        insertDockShip("rusak", SHIP_ID_DI_LUAR_RENTANG, "TIMESTAMP '2020-01-02 10:01:00'", "NULL");
+        insertDockShip("ok2", 25, "TIMESTAMP '2020-01-02 10:02:00'", "NULL");
     }
 
     /** pollOnce() tidak boleh melempar pada baris rusak; bila melempar, hasilnya kegagalan assertion, bukan error. */
@@ -112,7 +96,7 @@ class PoisonRowAcceptanceTest {
 
     void assertSinglePollError(String pollerName, String sourceChangedAt) {
         List<Map<String, Object>> errors = jdbc.queryForList("SELECT poller_name, dock_ship_id, "
-                + "DATE_FORMAT(source_changed_at,'%Y-%m-%d %H:%i:%s') AS source_changed_at, error_message FROM integration_poll_error");
+                + "TO_CHAR(source_changed_at,'YYYY-MM-DD HH24:MI:SS') AS source_changed_at, error_message FROM integration_poll_error");
         assertThat(errors).hasSize(1);
         assertThat(errors.get(0).get("poller_name")).isEqualTo(pollerName);
         assertThat(errors.get(0).get("dock_ship_id")).isEqualTo("rusak");
@@ -154,15 +138,15 @@ class PoisonRowAcceptanceTest {
 
     @Test
     void infrastructureFailureRollsBackBatch() {
-        insertDockShip("ok1", 1, "'2020-01-01 07:00:00'", "'2020-01-02 10:00:00'");
-        jdbc.execute("RENAME TABLE integration_outbox TO integration_outbox_x");
+        insertDockShip("ok1", 25, "TIMESTAMP '2020-01-01 07:00:00'", "TIMESTAMP '2020-01-02 10:00:00'");
+        jdbc.execute("ALTER TABLE integration_outbox RENAME TO integration_outbox_x");
         try {
             assertThatThrownBy(() -> poller.pollOnce()).isInstanceOf(RuntimeException.class);
         } finally {
-            jdbc.execute("RENAME TABLE integration_outbox_x TO integration_outbox");
+            jdbc.execute("ALTER TABLE integration_outbox_x RENAME TO integration_outbox");
         }
 
-        assertThat(checkpointLastId(MAIN)).isEqualTo("");
+        assertThat(checkpointLastId(MAIN)).isEqualTo(" ");
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM integration_poll_error", Integer.class)).isEqualTo(0);
     }
 }

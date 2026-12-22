@@ -7,6 +7,7 @@ import com.asdp.ferizy.dockshipsync.contract.DockShipEvent;
 import com.asdp.ferizy.dockshipsync.contract.DockShipEventType;
 import com.asdp.ferizy.dockshipsync.contract.DockShipPayload;
 import com.asdp.ferizy.dockshipsync.local.LocalConsumerApplication;
+import com.asdp.ferizy.dockshipsync.local.OracleTestDatabase;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.math.BigDecimal;
 import java.math.BigInteger;
@@ -22,7 +23,6 @@ import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jms.core.JmsTemplate;
 import org.testcontainers.containers.GenericContainer;
-import org.testcontainers.containers.MySQLContainer;
 import org.testcontainers.containers.wait.strategy.Wait;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -34,11 +34,7 @@ class LocalDirectConnectionModeAcceptanceTest {
     private static final String ARTEMIS_DIRECT_FACTORY =
             "org.apache.activemq.artemis.jms.client.ActiveMQConnectionFactory";
     private static final LocalDateTime T0 = LocalDateTime.of(2026, 12, 8, 10, 0, 0);
-
-    @Container
-    static final MySQLContainer<?> mysql = new MySQLContainer<>("mysql:8.0")
-            .withDatabaseName("Core_ticketing")
-            .withEnv("TZ", "Asia/Jakarta");
+    private static final OracleTestDatabase.Schema DB = OracleTestDatabase.schema("T_LOCAL_DIRECT");
 
     @Container
     static final GenericContainer<?> artemis = new GenericContainer<>("apache/activemq-artemis:2.31.2")
@@ -59,13 +55,12 @@ class LocalDirectConnectionModeAcceptanceTest {
                 context = new SpringApplicationBuilder(LocalConsumerApplication.class)
                         .web(WebApplicationType.NONE)
                         .run(
-                                "--spring.datasource.url=" + mysql.getJdbcUrl(),
-                                "--spring.datasource.username=" + mysql.getUsername(),
-                                "--spring.datasource.password=" + mysql.getPassword(),
+                                "--spring.datasource.url=" + DB.url(),
+                                "--spring.datasource.username=" + DB.user(),
+                                "--spring.datasource.password=" + DB.password(),
                                 "--spring.sql.init.mode=always",
-                                "--spring.sql.init.schema-locations=classpath:test-dock-ship-schema.sql,"
-                                        + "classpath:db/migration/V1__create_integration_inbox.sql,"
-                                        + "classpath:db/migration/V2__add_sync_state_and_inbox_error.sql",
+                                "--spring.sql.init.separator=/",
+                                "--spring.sql.init.schema-locations=" + OracleTestDatabase.ALL_SCRIPTS,
                                 "--site.branch-id=1",
                                 "--site.harbor-id=10",
                                 "--jms.jndi.initial-context-factory=",

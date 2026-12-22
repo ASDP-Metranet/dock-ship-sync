@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.asdp.ferizy.dockshipsync.cloud.CloudPublisherApplication;
 import com.asdp.ferizy.dockshipsync.cloud.DockShipOutboxService;
+import com.asdp.ferizy.dockshipsync.cloud.OracleTestDatabase;
 import com.asdp.ferizy.dockshipsync.cloud.OutboxPublisher;
 import com.asdp.ferizy.dockshipsync.contract.DockShipEventType;
 import jakarta.jms.TextMessage;
@@ -16,17 +17,12 @@ import org.junit.jupiter.api.Test;
 import org.springframework.boot.WebApplicationType;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.context.ConfigurableApplicationContext;
-import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.SingleConnectionDataSource;
-import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 import org.springframework.jms.core.JmsTemplate;
 import org.testcontainers.containers.GenericContainer;
-import org.testcontainers.containers.MySQLContainer;
 import org.testcontainers.containers.wait.strategy.Wait;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
-import org.testcontainers.utility.DockerImageName;
 
 /** Tes penerimaan TASK-4: mode koneksi langsung ke broker JMS di cloud-publisher. */
 @Testcontainers
@@ -36,12 +32,7 @@ class DirectConnectionModeAcceptanceTest {
             "org.apache.activemq.artemis.jms.client.ActiveMQConnectionFactory";
     private static final String ARTEMIS_JNDI_FACTORY =
             "org.apache.activemq.artemis.jndi.ActiveMQInitialContextFactory";
-
-    @Container
-    static final MySQLContainer<?> mysql = new MySQLContainer<>(
-            DockerImageName.parse("mariadb:10.4").asCompatibleSubstituteFor("mysql"))
-            .withDatabaseName("Core_ticketing")
-            .withEnv("TZ", "Asia/Jakarta");
+    private static final OracleTestDatabase.Schema DB = OracleTestDatabase.schema("T_CLOUD_DIRECT");
 
     @Container
     static final GenericContainer<?> artemis = new GenericContainer<>("apache/activemq-artemis:2.31.2")
@@ -51,20 +42,13 @@ class DirectConnectionModeAcceptanceTest {
 
     @BeforeAll
     static void initSchema() {
-        SingleConnectionDataSource ds = new SingleConnectionDataSource(
-                mysql.getJdbcUrl(), mysql.getUsername(), mysql.getPassword(), false);
-        try {
-            ResourceDatabasePopulator populator = new ResourceDatabasePopulator(
-                    new ClassPathResource("test-dock-ship-schema.sql"),
-                    new ClassPathResource("db/migration/V1__create_integration_outbox.sql"),
-                    new ClassPathResource("db/migration/V2__add_outbox_processing_started_at.sql"),
-                    new ClassPathResource("db/migration/V3__create_integration_poll_checkpoint.sql"),
-                    new ClassPathResource("db/migration/V4__add_dock_ship_updated_at_index.sql"),
-                    new ClassPathResource("db/migration/V5__create_integration_poll_error.sql"));
-            populator.execute(ds);
-        } finally {
-            ds.destroy();
-        }
+        OracleTestDatabase.runScripts(DB,
+                "test-dock-ship-schema.sql",
+                "db/migration/V1__create_integration_outbox.sql",
+                "db/migration/V2__create_integration_poll_checkpoint.sql",
+                "db/migration/V3__create_integration_poll_error.sql",
+                "db/migration/V4__add_dock_ship_updated_at_index.sql",
+                "db/migration/V5__create_dock_ship_updated_at_trigger.sql");
     }
 
     private static String brokerUrl() {
@@ -88,9 +72,9 @@ class DirectConnectionModeAcceptanceTest {
                 context = new SpringApplicationBuilder(CloudPublisherApplication.class)
                         .web(WebApplicationType.NONE)
                         .run(
-                                "--spring.datasource.url=" + mysql.getJdbcUrl(),
-                                "--spring.datasource.username=" + mysql.getUsername(),
-                                "--spring.datasource.password=" + mysql.getPassword(),
+                                "--spring.datasource.url=" + DB.url(),
+                                "--spring.datasource.username=" + DB.user(),
+                                "--spring.datasource.password=" + DB.password(),
                                 "--spring.sql.init.mode=never",
                                 "--sync.scheduling.enabled=false",
                                 "--sync.poller.enabled=false",
@@ -117,7 +101,7 @@ class DirectConnectionModeAcceptanceTest {
             jdbc.update("""
                     INSERT INTO dock_ship (id,branch_id,harbor_id,route_id,ship_id,dock_id,dock_price,ship_grt,bea_call,bea_sandar,bea_kepil,
                       gs_shift,gs_regu,dock_time,created_at,updated_at,id_pkk,approve_manifest,tootlip)
-                    VALUES (?,1,10,1001,25,4,1250000.00,850.50,1,425000.00,0,'1','A','2026-12-08 08:00:00','2026-12-08 07:00:00','2026-12-08 10:29:58','PKK-DIRECT',1,0)
+                    VALUES (?,1,10,1001,25,4,1250000.00,850.50,1,425000.00,0,'1','A',TIMESTAMP '2026-12-08 08:00:00',TIMESTAMP '2026-12-08 07:00:00',TIMESTAMP '2026-12-08 10:29:58','PKK-DIRECT',1,0)
                     """, id);
 
             String eventId = outbox.enqueueCurrentState(id, DockShipEventType.UPSERT);
@@ -149,9 +133,9 @@ class DirectConnectionModeAcceptanceTest {
             context = new SpringApplicationBuilder(CloudPublisherApplication.class)
                     .web(WebApplicationType.NONE)
                     .run(
-                            "--spring.datasource.url=" + mysql.getJdbcUrl(),
-                            "--spring.datasource.username=" + mysql.getUsername(),
-                            "--spring.datasource.password=" + mysql.getPassword(),
+                            "--spring.datasource.url=" + DB.url(),
+                            "--spring.datasource.username=" + DB.user(),
+                            "--spring.datasource.password=" + DB.password(),
                             "--spring.sql.init.mode=never",
                             "--sync.scheduling.enabled=false",
                             "--sync.poller.enabled=false",
@@ -181,9 +165,9 @@ class DirectConnectionModeAcceptanceTest {
             context = new SpringApplicationBuilder(CloudPublisherApplication.class)
                     .web(WebApplicationType.NONE)
                     .run(
-                            "--spring.datasource.url=" + mysql.getJdbcUrl(),
-                            "--spring.datasource.username=" + mysql.getUsername(),
-                            "--spring.datasource.password=" + mysql.getPassword(),
+                            "--spring.datasource.url=" + DB.url(),
+                            "--spring.datasource.username=" + DB.user(),
+                            "--spring.datasource.password=" + DB.password(),
                             "--spring.sql.init.mode=never",
                             "--sync.scheduling.enabled=false",
                             "--sync.poller.enabled=false",

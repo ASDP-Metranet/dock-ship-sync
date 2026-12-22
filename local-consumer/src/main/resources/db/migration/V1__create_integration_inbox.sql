@@ -1,8 +1,12 @@
-CREATE TABLE integration_inbox (
-  event_id VARCHAR(36) NOT NULL,
-  aggregate_id VARCHAR(100) NOT NULL,
-  status VARCHAR(30) NOT NULL,
-  processed_at DATETIME NOT NULL,
-  PRIMARY KEY (event_id),
-  KEY idx_inbox_aggregate (aggregate_id, processed_at)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+-- Event yang sudah diproses consumer (idempotensi) beserta alasan penolakan.
+CREATE TABLE IF NOT EXISTS integration_inbox (
+  event_id VARCHAR2(36 CHAR) NOT NULL,
+  aggregate_id VARCHAR2(100 CHAR) NOT NULL,
+  status VARCHAR2(30 CHAR) NOT NULL,
+  processed_at TIMESTAMP(0) NOT NULL,
+  error_message VARCHAR2(500 CHAR),
+  CONSTRAINT pk_integration_inbox PRIMARY KEY (event_id)
+)
+/
+CREATE INDEX IF NOT EXISTS idx_inbox_aggregate ON integration_inbox (aggregate_id, processed_at)
+/

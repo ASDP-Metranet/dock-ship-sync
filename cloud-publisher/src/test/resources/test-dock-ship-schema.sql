@@ -1,32 +1,36 @@
--- DDL dock_ship dari DB dev ASDP (MariaDB 10.4.24), diambil 2026-12-21. Jangan diganti perkiraan.
-CREATE TABLE IF NOT EXISTS `dock_ship` (
-  `id` char(100) NOT NULL,
-  `branch_id` int(3) unsigned zerofill DEFAULT NULL,
-  `harbor_id` int(3) unsigned zerofill DEFAULT NULL,
-  `route_id` int(6) unsigned zerofill DEFAULT NULL,
-  `ship_id` int(11) DEFAULT NULL,
-  `dock_id` int(11) DEFAULT NULL,
-  `dock_price` double(16,2) NOT NULL,
-  `ship_grt` double(16,2) NOT NULL,
-  `bea_call` int(1) NOT NULL DEFAULT 1,
-  `bea_sandar` double(16,2) NOT NULL COMMENT 'jasa sandar * grt kapal',
-  `bea_kepil` int(11) DEFAULT 0,
-  `gs_shift` varchar(50) DEFAULT NULL,
-  `gs_regu` varchar(50) DEFAULT NULL,
-  `gs_rekap` date DEFAULT NULL,
-  `dock_time` timestamp NULL DEFAULT NULL,
-  `created_at` timestamp NOT NULL DEFAULT current_timestamp(),
-  `pend_hewan` double unsigned DEFAULT NULL,
-  `pend_curah` double unsigned DEFAULT NULL,
-  `pend_pos` double unsigned DEFAULT NULL,
-  `updated_at` datetime DEFAULT NULL ON UPDATE current_timestamp(),
-  `approve_manifest` tinyint(1) DEFAULT NULL,
-  `tootlip` tinyint(1) DEFAULT NULL,
-  `id_pkk` varchar(100) DEFAULT NULL,
-  `approved_by_operator` varchar(120) DEFAULT NULL,
-  `manifest_approved_at` datetime DEFAULT NULL,
-  `manifest_document_url` varchar(255) DEFAULT NULL,
-  PRIMARY KEY (`id`) USING BTREE,
-  KEY `dock_ship_searching` (`gs_rekap`,`gs_shift`,`gs_regu`,`branch_id`,`harbor_id`,`route_id`,`ship_id`),
-  KEY `idx_dock_ship_cover` (`created_at`,`branch_id`,`ship_id`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8 ROW_FORMAT=COMPACT;
+-- DDL dock_ship untuk Oracle Database 23ai (PLAN-3 K3), dikonversi dari DDL DB dev lama (berkas dock_ship-dev.sql).
+-- Format PLAN-3 K5: tiap statement diakhiri baris berisi garis miring saja. Dipakai test (spring.sql.init) dan harness (sqlplus).
+CREATE TABLE IF NOT EXISTS dock_ship (
+  id VARCHAR2(100 CHAR) NOT NULL,
+  branch_id NUMBER(3),
+  harbor_id NUMBER(3),
+  route_id NUMBER(20),
+  ship_id NUMBER(10),
+  dock_id NUMBER(10),
+  dock_price NUMBER(16,2) NOT NULL,
+  ship_grt NUMBER(16,2) NOT NULL,
+  bea_call NUMBER(10) DEFAULT 1 NOT NULL,
+  bea_sandar NUMBER(16,2) NOT NULL,
+  bea_kepil NUMBER(10) DEFAULT 0,
+  gs_shift VARCHAR2(255 CHAR),
+  gs_regu VARCHAR2(255 CHAR),
+  gs_rekap TIMESTAMP(0),
+  dock_time TIMESTAMP(0),
+  created_at TIMESTAMP(0),
+  pend_hewan NUMBER,
+  pend_curah NUMBER,
+  pend_pos NUMBER,
+  updated_at TIMESTAMP(0),
+  id_pkk VARCHAR2(100 CHAR),
+  approved_by_operator VARCHAR2(120 CHAR),
+  manifest_approved_at TIMESTAMP(0),
+  manifest_document_url VARCHAR2(255 CHAR),
+  approve_manifest NUMBER(1),
+  tootlip NUMBER(1),
+  CONSTRAINT pk_dock_ship PRIMARY KEY (id)
+)
+/
+CREATE INDEX IF NOT EXISTS dock_ship_searching ON dock_ship (gs_rekap, gs_shift, gs_regu, branch_id, harbor_id, route_id, ship_id)
+/
+CREATE INDEX IF NOT EXISTS idx_dock_ship_cover ON dock_ship (created_at, branch_id, ship_id)
+/
