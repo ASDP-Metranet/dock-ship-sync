@@ -1,56 +1,219 @@
 #!/bin/bash
-# apps.sh — build, start/stop, status, dan resync aplikasi untuk e2e staging.
+# apps.sh — kendali container e2e lewat docker compose (.e2e/staging/docker-compose.e2e.yml).
 #   apps.sh build
+#   apps.sh up-db
 #   apps.sh start publisher|consumer
 #   apps.sh stop publisher|consumer|all
 #   apps.sh status                              baris terakhir BERJALAN=<n>
+#   apps.sh logs
 #   apps.sh resync --id <id>
 #   apps.sh resync --harbor --since <yyyy-MM-ddTHH:mm:ss>
-# Aplikasi dijalankan dengan PropertiesLauncher (JAR TIBCO dibaca lewat -Dloader.path), bukan "java -jar",
-# dan selalu dengan -Duser.timezone=Asia/Jakarta (aplikasi menolak start bila zona waktu JVM berbeda).
+#   apps.sh net-off publisher
+#   apps.sh net-on publisher
+#   apps.sh restarts                            baris terakhir = jumlah RestartCount keduanya
+#   apps.sh down
+#   apps.sh config
 set -u
 cd "$(dirname "$0")/../.." || exit 2
 # shellcheck source=lib.sh
 . .e2e/staging/lib.sh
 
+COMPOSE_FILE=.e2e/staging/docker-compose.e2e.yml
+
 usage() {
-  echo "pemakaian: apps.sh build | start publisher|consumer | stop publisher|consumer|all | status | resync --id <id> | resync --harbor --since <waktu>" >&2
+  echo "pemakaian: apps.sh build | up-db | start publisher|consumer | stop publisher|consumer|all | status | logs | resync --id <id> | resync --harbor --since <waktu> | net-off publisher | net-on publisher | restarts | down | config" >&2
   exit 2
 }
 
+abs_path() {
+  case "$1" in
+    /*) printf '%s' "$1" ;;
+    *) printf '%s/%s' "$(pwd)" "${1#./}" ;;
+  esac
+}
+
+svc_of() { # $1=publisher|consumer
+  case "$1" in
+    publisher) echo "cloud-publisher" ;;
+    consumer) echo "local-consumer" ;;
+    *) return 1 ;;
+  esac
+}
+
 jar_of() { # $1=publisher|consumer
-  local mod
+  local mod found
   case "$1" in
     publisher) mod=cloud-publisher ;;
     consumer) mod=local-consumer ;;
     *) return 1 ;;
   esac
-  ls "$mod"/target/"$mod"-*-SNAPSHOT.jar 2>/dev/null | head -1
+  found=$(ls "$mod"/target/"$mod"-*-SNAPSHOT.jar 2>/dev/null | head -1)
+  if [ -n "$found" ]; then
+    abs_path "$found"
+  else
+    abs_path "$mod/target/$mod-0.1.0-SNAPSHOT.jar"
+  fi
 }
 
-pid_file() { echo "$OUT_DIR/$1.pid"; }
-log_file() { echo "$OUT_DIR/$1.log"; }
+compose_env() {
+  local empty_jndi
+  load_env || return 1
+  DSS_PROJECT=$(compose_project)
+  DSS_PUB_JAR=$(jar_of publisher)
+  DSS_CON_JAR=$(jar_of consumer)
+  DSS_EMS_LIB=$(abs_path "$EMS_LIB_DIR")
+  if [ -n "${JMS_JNDI_EXTRA_PROPERTIES_FILE:-}" ]; then
+    DSS_JNDI_EXTRA_FILE=$(abs_path "$JMS_JNDI_EXTRA_PROPERTIES_FILE")
+    DSS_JNDI_EXTRA_IN_CONTAINER=/app/jndi-extra.properties
+  else
+    empty_jndi=$(abs_path "$OUT_DIR/jndi-extra-kosong.properties")
+    if [ ! -f "$empty_jndi" ]; then
+      : > "$empty_jndi"
+    fi
+    DSS_JNDI_EXTRA_FILE=$empty_jndi
+    DSS_JNDI_EXTRA_IN_CONTAINER=""
+  fi
+  DSS_DEV_DB_URL="jdbc:mysql://$(docker_host "$DEV_DB_HOST"):$DEV_DB_PORT/$DEV_DB_NAME"
+  DSS_JMS_PROVIDER_URL=$(docker_jms_url "$JMS_JNDI_PROVIDER_URL")
+  DSS_ERROR_QUEUE=$(error_queue)
+  JMS_USERNAME=${JMS_USERNAME:-}
+  JMS_PASSWORD=${JMS_PASSWORD:-}
+  export DSS_PROJECT DSS_PUB_JAR DSS_CON_JAR DSS_EMS_LIB DSS_JNDI_EXTRA_FILE DSS_JNDI_EXTRA_IN_CONTAINER \
+    DSS_DEV_DB_URL DSS_JMS_PROVIDER_URL DSS_ERROR_QUEUE \
+    DEV_DB_USER DEV_DB_PASSWORD LOCAL_DB_NAME LOCAL_DB_USER LOCAL_DB_PASSWORD LOCAL_DB_PORT \
+    E2E_BRANCH_ID E2E_HARBOR_ID JMS_JNDI_INITIAL_CONTEXT_FACTORY JMS_JNDI_CONNECTION_FACTORY \
+    JMS_USERNAME JMS_PASSWORD
+}
 
-# Hidup bila pid-file ada, proses ada, dan perintahnya PropertiesLauncher
-is_running() { # $1=publisher|consumer
-  local pf pid cmd
-  pf=$(pid_file "$1")
-  [ -f "$pf" ] || return 1
-  pid=$(cat "$pf")
-  [ -n "$pid" ] || return 1
-  cmd=$(ps -p "$pid" -o command= 2>/dev/null)
-  case "$cmd" in
-    *PropertiesLauncher*) return 0 ;;
+dc() {
+  docker compose -p "$DSS_PROJECT" -f "$COMPOSE_FILE" "$@"
+}
+
+is_running_svc() { # $1=service
+  dc ps --status running --services 2>/dev/null | grep -qx "$1"
+}
+
+started_marker() { # $1=publisher|consumer
+  case "$1" in
+    publisher) echo "Started CloudPublisherApplication" ;;
+    *) echo "Started LocalConsumerApplication" ;;
   esac
+}
+
+started_count() { # $1=publisher|consumer
+  local svc marker cid c
+  svc=$(svc_of "$1")
+  marker=$(started_marker "$1")
+  cid=$(dc ps -a -q "$svc" 2>/dev/null | head -1)
+  if [ -z "$cid" ]; then
+    echo 0
+    return
+  fi
+  c=$(dc logs --no-color --no-log-prefix "$svc" 2>/dev/null | grep -c -F "$marker")
+  echo "${c:-0}"
+}
+
+save_service_log() { # $1=publisher|consumer
+  local svc cid
+  svc=$(svc_of "$1")
+  cid=$(dc ps -a -q "$svc" 2>/dev/null | head -1)
+  if [ -n "$cid" ]; then
+    dc logs --no-color --no-log-prefix "$svc" > "$OUT_DIR/$1.log" 2>&1
+  fi
+}
+
+cmd_build() {
+  setup_tools
+  mvn -B -DskipTests package
+}
+
+cmd_up_db() {
+  local i cid st
+  compose_env || exit 1
+  dc up -d local-mysql || exit 1
+  i=0
+  while [ "$i" -lt 75 ]; do
+    cid=$(dc ps -a -q local-mysql 2>/dev/null | head -1)
+    if [ -n "$cid" ]; then
+      st=$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$cid" 2>/dev/null)
+      if [ "$st" = healthy ]; then
+        echo "OK: local-mysql healthy (project $DSS_PROJECT)"
+        return 0
+      fi
+    fi
+    sleep 2
+    i=$((i + 1))
+  done
+  echo "GALAT: local-mysql belum healthy setelah 150 detik. 30 baris terakhir log:" >&2
+  dc logs --no-color --no-log-prefix --tail 30 local-mysql >&2
   return 1
 }
 
+cmd_start() { # $1=publisher|consumer
+  local app=$1 svc jar before i cid st
+  compose_env || exit 1
+  svc=$(svc_of "$app")
+  if [ "$app" = publisher ]; then
+    jar=$DSS_PUB_JAR
+  else
+    jar=$DSS_CON_JAR
+  fi
+  if [ ! -f "$jar" ]; then
+    echo "GALAT: JAR $app belum ada ($jar); jalankan: apps.sh build" >&2
+    exit 1
+  fi
+  if is_running_svc "$svc"; then
+    echo "GALAT: $app sudah berjalan (container $svc, project $DSS_PROJECT)" >&2
+    exit 1
+  fi
+  before=$(started_count "$app")
+  if [ "$app" = publisher ]; then
+    dc up -d --no-deps "$svc" || exit 1
+  else
+    dc up -d "$svc" || exit 1
+  fi
+  i=0
+  while [ "$i" -lt 60 ]; do
+    if [ "$(started_count "$app")" -gt "$before" ]; then
+      save_service_log "$app"
+      echo "OK: $app berjalan (container $svc, project $DSS_PROJECT)"
+      return 0
+    fi
+    cid=$(dc ps -a -q "$svc" 2>/dev/null | head -1)
+    if [ -n "$cid" ]; then
+      st=$(docker inspect -f '{{.State.Status}}' "$cid" 2>/dev/null)
+      if [ "$st" = exited ] || [ "$st" = dead ]; then
+        break
+      fi
+    fi
+    sleep 2
+    i=$((i + 1))
+  done
+  echo "GALAT: $app gagal start dalam 120 detik. 30 baris terakhir log:" >&2
+  dc logs --no-color --no-log-prefix --tail 30 "$svc" >&2
+  return 1
+}
+
+stop_one() { # $1=publisher|consumer
+  local svc
+  svc=$(svc_of "$1")
+  if ! is_running_svc "$svc"; then
+    echo "$1: sudah berhenti"
+    return 0
+  fi
+  dc stop "$svc" || return 1
+  save_service_log "$1"
+  echo "$1: dihentikan"
+}
+
 cmd_status() {
-  local n=0 a pid
+  local n=0 a svc running
+  compose_env || exit 1
+  running=$(dc ps --status running --services 2>/dev/null)
   for a in publisher consumer; do
-    if is_running "$a"; then
-      pid=$(cat "$(pid_file "$a")")
-      echo "$a: BERJALAN (pid $pid)"
+    svc=$(svc_of "$a")
+    if printf '%s\n' "$running" | grep -qx "$svc"; then
+      echo "$a: BERJALAN"
       n=$((n + 1))
     else
       echo "$a: BERHENTI"
@@ -59,117 +222,17 @@ cmd_status() {
   echo "BERJALAN=$n"
 }
 
-cmd_build() {
-  setup_tools
-  mvn -B -DskipTests package
-}
-
-# Variabel lingkungan aplikasi; dipanggil di dalam subshell agar tidak bocor ke shell pemanggil.
-export_app_env() { # $1=publisher|consumer
-  if [ "$1" = publisher ]; then
-    export SPRING_DATASOURCE_URL="jdbc:mysql://$DEV_DB_HOST:$DEV_DB_PORT/$DEV_DB_NAME"
-    export SPRING_DATASOURCE_USERNAME="$DEV_DB_USER"
-    export SPRING_DATASOURCE_PASSWORD="$DEV_DB_PASSWORD"
-    export PUBLISHER_STUCK_CHECK_DELAY_MS=10000
-    export PUBLISHER_PROCESSING_TIMEOUT_SECONDS=60
-  else
-    export SPRING_DATASOURCE_URL="jdbc:mysql://$LOCAL_DB_HOST:$LOCAL_DB_PORT/$LOCAL_DB_NAME"
-    export SPRING_DATASOURCE_USERNAME="$LOCAL_DB_USER"
-    export SPRING_DATASOURCE_PASSWORD="$LOCAL_DB_PASSWORD"
-    export SITE_BRANCH_ID="$E2E_BRANCH_ID"
-    export SITE_HARBOR_ID="$E2E_HARBOR_ID"
-    export DOCK_SHIP_ERROR_QUEUE
-    DOCK_SHIP_ERROR_QUEUE=$(error_queue)
-  fi
-  export JMS_JNDI_INITIAL_CONTEXT_FACTORY JMS_JNDI_PROVIDER_URL JMS_JNDI_CONNECTION_FACTORY
-  export JMS_USERNAME="${JMS_USERNAME:-}" JMS_PASSWORD="${JMS_PASSWORD:-}"
-  export JMS_JNDI_EXTRA_PROPERTIES_FILE="${JMS_JNDI_EXTRA_PROPERTIES_FILE:-}"
-}
-
-started_count() { # $1=publisher|consumer ; jumlah baris "Started ..." di log
-  local f c
-  f=$(log_file "$1")
-  if [ ! -f "$f" ]; then
-    echo 0
-    return
-  fi
-  case "$1" in
-    publisher) c=$(grep -c 'Started CloudPublisherApplication' "$f") ;;
-    *) c=$(grep -c 'Started LocalConsumerApplication' "$f") ;;
-  esac
-  echo "${c:-0}"
-}
-
-cmd_start() { # $1=publisher|consumer
-  local app=$1 jar log pid before i
-  load_env || exit 1
-  jar=$(jar_of "$app")
-  if [ -z "$jar" ]; then
-    echo "GALAT: JAR $app belum ada; jalankan: apps.sh build" >&2
-    exit 1
-  fi
-  if is_running "$app"; then
-    echo "GALAT: $app sudah berjalan (pid $(cat "$(pid_file "$app")"))" >&2
-    exit 1
-  fi
-  log=$(log_file "$app")
-  before=$(started_count "$app")
-  printf '=== apps.sh start %s %s ===\n' "$app" "$(date '+%Y-%m-%dT%H:%M:%S')" >> "$log"
-  (
-    export_app_env "$app"
-    nohup java -Duser.timezone=Asia/Jakarta -Dloader.path="$EMS_LIB_DIR" -cp "$jar" org.springframework.boot.loader.launch.PropertiesLauncher \
-      < /dev/null >> "$log" 2>&1 &
-    echo $! > "$(pid_file "$app")"
-  )
-  pid=$(cat "$(pid_file "$app")")
-  i=0
-  while [ "$i" -lt 60 ]; do
-    if [ "$(started_count "$app")" -gt "$before" ]; then
-      echo "OK: $app berjalan (pid $pid), log $log"
-      return 0
-    fi
-    if ! kill -0 "$pid" 2>/dev/null; then
-      break
-    fi
-    sleep 2
-    i=$((i + 1))
-  done
-  echo "GALAT: $app gagal start dalam 120 detik. 30 baris terakhir log:" >&2
-  tail -30 "$log" >&2
-  return 1
-}
-
-stop_one() { # $1=publisher|consumer
-  local pid i
-  if ! is_running "$1"; then
-    echo "$1: sudah berhenti"
-    rm -f "$(pid_file "$1")"
-    return 0
-  fi
-  pid=$(cat "$(pid_file "$1")")
-  kill "$pid"
-  i=0
-  while [ "$i" -lt 30 ]; do
-    if ! kill -0 "$pid" 2>/dev/null; then
-      break
-    fi
-    sleep 1
-    i=$((i + 1))
-  done
-  if kill -0 "$pid" 2>/dev/null; then
-    echo "GALAT: $1 (pid $pid) belum berhenti setelah 30 detik" >&2
-    return 1
-  fi
-  rm -f "$(pid_file "$1")"
-  echo "$1: dihentikan"
+cmd_logs() {
+  compose_env || exit 1
+  save_service_log publisher
+  save_service_log consumer
 }
 
 cmd_resync() {
-  local jar n log rc
-  load_env || exit 1
-  jar=$(jar_of publisher)
-  if [ -z "$jar" ]; then
-    echo "GALAT: JAR publisher belum ada; jalankan: apps.sh build" >&2
+  local n log rc
+  compose_env || exit 1
+  if [ ! -f "$DSS_PUB_JAR" ]; then
+    echo "GALAT: JAR publisher belum ada ($DSS_PUB_JAR); jalankan: apps.sh build" >&2
     exit 1
   fi
   n=$(ls "$OUT_DIR"/resync-*.log 2>/dev/null | wc -l | tr -d ' ')
@@ -189,24 +252,59 @@ cmd_resync() {
     *) usage ;;
   esac
   echo "resync: log $log"
-  (
-    export_app_env publisher
-    java -Duser.timezone=Asia/Jakarta -Dloader.path="$EMS_LIB_DIR" -cp "$jar" org.springframework.boot.loader.launch.PropertiesLauncher "$@" > "$log" 2>&1
-  )
+  dc run --rm --no-deps -T cloud-publisher "$@" > "$log" 2>&1
   rc=$?
   grep 'Resync selesai' "$log"
   echo "resync: exit code $rc"
   return "$rc"
 }
 
+cmd_net() { # $1=disconnect|connect $2=publisher
+  local action=$1 app=${2:-} svc cid net
+  [ "$app" = publisher ] || usage
+  compose_env || exit 1
+  svc=$(svc_of "$app")
+  cid=$(dc ps -q "$svc" 2>/dev/null | head -1)
+  if [ -z "$cid" ]; then
+    echo "GALAT: container $svc tidak sedang berjalan (project $DSS_PROJECT)" >&2
+    exit 1
+  fi
+  net="${DSS_PROJECT}_default"
+  docker network "$action" "$net" "$cid" || exit 1
+  echo "OK: $app network $action ($net)"
+}
+
+cmd_restarts() {
+  local rp rc
+  compose_env || exit 1
+  rp=$(container_restart_count cloud-publisher)
+  rc=$(container_restart_count local-consumer)
+  echo "publisher: $rp"
+  echo "consumer: $rc"
+  echo "$((rp + rc))"
+}
+
+cmd_down() {
+  compose_env || exit 1
+  dc down -v
+}
+
+cmd_config() {
+  compose_env || exit 1
+  dc config -q
+}
+
 [ $# -ge 1 ] || usage
 case "$1" in
   build) cmd_build ;;
+  up-db) cmd_up_db ;;
   status) cmd_status ;;
+  logs) cmd_logs ;;
   start)
     case "${2:-}" in publisher|consumer) cmd_start "$2" ;; *) usage ;; esac
     ;;
   stop)
+    compose_env || exit 1
     case "${2:-}" in
       publisher|consumer) stop_one "$2" ;;
       all)
@@ -219,5 +317,10 @@ case "$1" in
     esac
     ;;
   resync) shift; cmd_resync "$@" ;;
+  net-off) cmd_net disconnect "${2:-}" ;;
+  net-on) cmd_net connect "${2:-}" ;;
+  restarts) cmd_restarts ;;
+  down) cmd_down ;;
+  config) cmd_config ;;
   *) usage ;;
 esac

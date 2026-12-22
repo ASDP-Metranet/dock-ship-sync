@@ -1,10 +1,10 @@
 #!/bin/bash
 # rehearsal.sh — latihan penuh di mesin lokal sebelum menyentuh DB dev/EMS staging nyata.
 #   rehearsal.sh up [--reuse] [srcBranch srcHarbor [testBranch testHarbor]]  ambil DDL + baris pelabuhan dari DB staging (HANYA BACA), lalu nyalakan
-#                                    "cloud" MariaDB 10.4, "lokal" MySQL 8, dan broker Artemis di Docker.
+#                                    "cloud" MariaDB 10.4 dan broker Artemis di Docker; DB lokal memakai service local-mysql project compose dss-rh.
 #                                    --reuse: tanpa menyentuh DB staging; memakai ddl-real.sql dan seed-data.sql hasil "up" sebelumnya.
 #   rehearsal.sh run <skrip> [arg…]  jalankan skrip harness (preflight.sh, migrate.sh, …) terhadap lingkungan latihan
-#   rehearsal.sh down                hentikan dan hapus container latihan (data salinan ikut hilang)
+#   rehearsal.sh down                hentikan dan hapus container latihan beserta project compose dss-rh (data salinan ikut hilang)
 # Semua hasil di .e2e/staging/out/rehearsal/ (di-ignore git). Salinan data staging tidak pernah di-commit.
 set -u
 cd "$(dirname "$0")/../.." || exit 2
@@ -14,7 +14,6 @@ cd "$(dirname "$0")/../.." || exit 2
 RH=.e2e/staging/out/rehearsal
 PW=rehearsal
 C_DEV=dss-rh-dev
-C_LOC=dss-rh-local
 C_EMS=dss-rh-ems
 P_DEV=3317
 P_LOC=3318
@@ -98,18 +97,19 @@ cmd_up() {
     fi
     echo "baris tersalin: $(grep -c '^INSERT INTO' "$dump") pernyataan INSERT (file: $dump)"
   fi
+  # Hapus container project compose latihan sebelumnya bila masih ada.
+  if [ -f "$RH/rehearsal.env" ]; then
+    cmd_run apps.sh down >/dev/null 2>&1
+  fi
   # Kondisi latihan sebelumnya (state.env, id uji, log) tidak berlaku untuk container baru.
   rm -rf "$RH/out"
 
-  echo "== nyalakan container latihan"
-  docker rm -f "$C_DEV" "$C_LOC" "$C_EMS" >/dev/null 2>&1
+  echo "== nyalakan container latihan (MariaDB cloud + Artemis EMS; DB lokal lewat apps.sh up-db)"
+  docker rm -f "$C_DEV" "$C_EMS" >/dev/null 2>&1
   docker run -d --name "$C_DEV" --platform linux/amd64 -e TZ=Asia/Jakarta -e MYSQL_ROOT_PASSWORD="$PW" -e MYSQL_DATABASE=Core_ticketing \
     -p "$P_DEV":3306 mariadb:10.4 >/dev/null || exit 1
-  docker run -d --name "$C_LOC" -e TZ=Asia/Jakarta -e MYSQL_ROOT_PASSWORD="$PW" -e MYSQL_DATABASE=Core_ticketing \
-    -p "$P_LOC":3306 mysql:8.0 >/dev/null || exit 1
   docker run -d --name "$C_EMS" -e ANONYMOUS_LOGIN=true -p "$P_EMS":61616 apache/activemq-artemis:2.31.2 >/dev/null || exit 1
   wait_db "$C_DEV" || exit 1
-  wait_db "$C_LOC" || exit 1
 
   echo "== muat DDL asli dan baris salinan ke 'cloud' (MariaDB)"
   docker exec -i "$C_DEV" mysql -uroot -p"$PW" Core_ticketing < "$RH/ddl-real.sql" 2>&1 | grep -v '^mysql: \[Warning\]'
@@ -118,6 +118,7 @@ cmd_up() {
 
   cat > "$RH/rehearsal.env" <<EOF
 # Lingkungan LATIHAN lokal (bukan rahasia asli)
+E2E_COMPOSE_PROJECT=dss-rh
 DEV_DB_HOST=127.0.0.1
 DEV_DB_PORT=$P_DEV
 DEV_DB_NAME=Core_ticketing
@@ -140,7 +141,7 @@ JMS_PASSWORD=
 JMS_JNDI_EXTRA_PROPERTIES_FILE=
 EMS_LIB_DIR=$RH/lib
 EOF
-  echo "OK. Lanjut: rehearsal.sh run preflight.sh"
+  echo "OK. Lanjut: rehearsal.sh run apps.sh up-db && rehearsal.sh run preflight.sh"
 }
 
 cmd_run() {
@@ -160,8 +161,11 @@ cmd_run() {
 }
 
 cmd_down() {
-  docker rm -f "$C_DEV" "$C_LOC" "$C_EMS" >/dev/null 2>&1
-  echo "container latihan dihapus. Folder $RH (salinan data) dibiarkan; hapus manual: rm -rf $RH"
+  if [ -f "$RH/rehearsal.env" ]; then
+    cmd_run apps.sh down >/dev/null 2>&1
+  fi
+  docker rm -f "$C_DEV" "$C_EMS" >/dev/null 2>&1
+  echo "container latihan (termasuk project compose dss-rh) dihapus. Folder $RH (salinan data) dibiarkan; hapus manual: rm -rf $RH"
 }
 
 [ $# -ge 1 ] || usage

@@ -12,7 +12,7 @@ IDS_FILE=$OUT_DIR/test-ids.txt
 APPS="bash .e2e/staging/apps.sh"
 
 usage() {
-  echo "pemakaian: scenario.sh S1|S2|S3|S4|S5|S6|S7|S8|S9|S10|all" >&2
+  echo "pemakaian: scenario.sh S1|S2|S3|S4|S5|S6|S7|S8|S9|S10|S11|PROBE-DBLOKAL|all" >&2
   exit 2
 }
 
@@ -22,6 +22,7 @@ dev_now() { dq "SELECT DATE_FORMAT(NOW(),'%Y-%m-%d %H:%i:%s')"; }
 
 log_count() { # $1=file $2=pola tetap
   local c
+  refresh_logs
   if [ -f "$1" ]; then
     c=$(grep -c -F "$2" "$1")
     echo "${c:-0}"
@@ -318,11 +319,118 @@ s10() {
   echo "S10 selesai: event $(dq "SELECT event_id FROM integration_outbox WHERE aggregate_id='$id' ORDER BY created_at, event_id LIMIT 1")"
 }
 
+s11_settled() { # $1=waktu dev sebelum net-off
+  local ev
+  ev=$(dq "SELECT event_id FROM integration_outbox WHERE aggregate_id='$TEST_ID' AND created_at >= '$1' ORDER BY created_at DESC, event_id DESC LIMIT 1" 2>/dev/null)
+  [ -n "$ev" ] || return 1
+  pub_and_inbox "$ev"
+}
+
+# S11: publisher putus jaringan lalu pulih (PLAN-2 K12).
+s11() {
+  local r_before ob_before off_at ob_during on_at ev
+  sleep 2
+  r_before=$(container_restart_count cloud-publisher)
+  ob_before=$(dq "SELECT COUNT(*) FROM integration_outbox WHERE aggregate_id='$TEST_ID'")
+  state_set S11_RESTART_BEFORE "$r_before"
+  state_set S11_OB_BEFORE "$ob_before"
+  echo "S11: putus jaringan publisher (RestartCount=$r_before, outbox=$ob_before)"
+  $APPS net-off publisher || return 1
+  off_at=$(dev_now)
+  state_set S11_OFF_AT "$off_at"
+  sleep 20
+  echo "S11: ubah baris uji $TEST_ID saat jaringan publisher putus"
+  if ! touch_test_row; then
+    $APPS net-on publisher >/dev/null 2>&1
+    return 1
+  fi
+  sleep 40
+  ob_during=$(dq "SELECT COUNT(*) FROM integration_outbox WHERE aggregate_id='$TEST_ID'")
+  state_set S11_OB_DURING "$ob_during"
+  echo "S11: sambung ulang jaringan publisher (outbox selama putus=$ob_during)"
+  $APPS net-on publisher || return 1
+  on_at=$(dev_now)
+  state_set S11_ON_AT "$on_at"
+  wait_for 180 "S11: event baru PUBLISHED dan masuk inbox lokal" s11_settled "$off_at" || return 1
+  ev=$(dq "SELECT event_id FROM integration_outbox WHERE aggregate_id='$TEST_ID' AND created_at >= '$off_at' ORDER BY created_at DESC, event_id DESC LIMIT 1")
+  state_set S11_EVENT_ID "$ev"
+  echo "S11 selesai: event $ev"
+}
+
+probe_db_log_errors() {
+  local c
+  refresh_logs
+  if [ -f "$OUT_DIR/consumer.log" ]; then
+    c=$(grep -cE 'CannotGetJdbcConnectionException|Communications link failure' "$OUT_DIR/consumer.log")
+    echo "${c:-0}"
+  else
+    echo 0
+  fi
+}
+
+probe_recovery_settled() { # $1=waktu dev sebelum resync
+  local ev
+  ev=$(dq "SELECT event_id FROM integration_outbox WHERE aggregate_id='$TEST_ID' AND created_at >= '$1' ORDER BY created_at DESC, event_id DESC LIMIT 1" 2>/dev/null)
+  [ -n "$ev" ] || return 1
+  [ "$(dq "SELECT status FROM integration_outbox WHERE event_id='$ev'" 2>/dev/null)" = PUBLISHED ] || return 1
+  [ "$(lq "SELECT status FROM integration_inbox WHERE event_id='$ev'" 2>/dev/null)" = SUCCESS ]
+}
+
+# PROBE-DBLOKAL: amati perilaku consumer ketika container local-mysql mati lalu menyala kembali (INFO saja).
+probe_dblokal() {
+  local cid log_before probe_mark probe_ev ib hasil log_after log_gagal rec_mark rec_ev
+  sleep 2
+  cid=$(compose_service_cid local-mysql)
+  if [ -z "$cid" ]; then
+    echo "GALAT: container local-mysql tidak ditemukan (project $(compose_project))" >&2
+    return 1
+  fi
+  log_before=$(probe_db_log_errors)
+  probe_mark=$(dev_now)
+  state_set PROBE_STARTED_AT "$(date '+%Y-%m-%dT%H:%M:%S')"
+  echo "PROBE-DBLOKAL: hentikan container local-mysql ($cid)"
+  docker stop "$cid" >/dev/null || return 1
+  echo "PROBE-DBLOKAL: ubah baris uji $TEST_ID saat DB lokal mati"
+  touch_test_row || return 1
+  wait_for 120 "PROBE-DBLOKAL: event baru PUBLISHED" settled_since "$probe_mark" 1 0 || return 1
+  probe_ev=$(events_since "$probe_mark" | tail -1)
+  state_set PROBE_EVENT_ID "$probe_ev"
+  echo "PROBE-DBLOKAL: event $probe_ev PUBLISHED; tunggu 30 dtk sebelum menyalakan local-mysql"
+  sleep 30
+  $APPS up-db || return 1
+  if wait_for 180 "PROBE-DBLOKAL: event $probe_ev masuk inbox lokal" inbox_exists "$probe_ev"; then
+    echo "PROBE-DBLOKAL: event $probe_ev muncul di inbox lokal"
+  else
+    echo "PROBE-DBLOKAL: event $probe_ev belum masuk inbox lokal setelah 180 dtk"
+  fi
+  ib=$(lq "SELECT status FROM integration_inbox WHERE event_id='$probe_ev'" 2>/dev/null)
+  if [ "$ib" = SUCCESS ]; then
+    hasil=TERKIRIM
+  else
+    hasil=HILANG
+  fi
+  log_after=$(probe_db_log_errors)
+  log_gagal=$((log_after - log_before))
+  if [ "$log_gagal" -lt 0 ]; then
+    log_gagal=0
+  fi
+  state_set PROBE_DBLOKAL_HASIL "$hasil"
+  state_set PROBE_DBLOKAL_LOG_GAGAL "$log_gagal"
+  echo "PROBE-DBLOKAL: hasil=$hasil log_gagal_db=$log_gagal event=$probe_ev; jalankan pemulihan resync"
+  sleep 2
+  rec_mark=$(dev_now)
+  $APPS resync --id "$TEST_ID" || return 1
+  wait_for 120 "PROBE-DBLOKAL: event pemulihan resync SUCCESS di inbox lokal" probe_recovery_settled "$rec_mark" || return 1
+  rec_ev=$(dq "SELECT event_id FROM integration_outbox WHERE aggregate_id='$TEST_ID' AND created_at >= '$rec_mark' ORDER BY created_at DESC, event_id DESC LIMIT 1")
+  state_set PROBE_RECOVERY_EVENT_ID "$rec_ev"
+  echo "PROBE-DBLOKAL selesai (pemulihan event $rec_ev)"
+}
+
 # ---------------------------------------------------------------- utama
 [ $# -eq 1 ] || usage
 which_sc=$1
 case "$which_sc" in
-  S[1-9]|S10|all) ;;
+  S[1-9]|S1[01]|PROBE-DBLOKAL|all) ;;
   *) usage ;;
 esac
 
@@ -335,6 +443,7 @@ run_one() {
   case "$n" in
     S1) f=s1 ;; S2) f=s2 ;; S3) f=s3 ;; S4) f=s4 ;; S5) f=s5 ;;
     S6) f=s6 ;; S7) f=s7 ;; S8) f=s8 ;; S9) f=s9 ;; S10) f=s10 ;;
+    S11) f=s11 ;; PROBE-DBLOKAL) f=probe_dblokal ;;
   esac
   if [ "$n" != S1 ]; then
     if [ ! -f "$STATE_FILE" ]; then
@@ -348,7 +457,7 @@ run_one() {
 }
 
 if [ "$which_sc" = all ]; then
-  for sc in S1 S2 S3 S4 S5 S6 S7 S8 S9 S10; do
+  for sc in S1 S2 S3 S4 S5 S6 S7 S8 S9 S10 S11 PROBE-DBLOKAL; do
     echo "===== $sc ====="
     if ! run_one "$sc"; then
       echo "BERHENTI di $sc; skenario berikutnya tidak dijalankan. Nilai dengan check.sh." >&2

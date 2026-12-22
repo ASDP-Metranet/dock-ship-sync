@@ -13,8 +13,8 @@ ARGS=""
 for a in "$@"; do
   case "$a" in
     --save) SAVE=1 ;;
-    S[1-9]|S10|G1|G2) ARGS="$ARGS $a" ;;
-    *) echo "pemakaian: check.sh [--save] [S1..S10 G1 G2]" >&2; exit 2 ;;
+    S[1-9]|S1[01]|G[1-3]) ARGS="$ARGS $a" ;;
+    *) echo "pemakaian: check.sh [--save] [S1..S11 G1..G3]" >&2; exit 2 ;;
   esac
 done
 
@@ -232,6 +232,26 @@ c_s10() {
   fi
 }
 
+c_s11() {
+  local o i cs r_now
+  [ -n "${S11_EVENT_ID:-}" ] && [ -n "${S11_OB_BEFORE:-}" ] && [ -n "${S11_OB_DURING:-}" ] && [ -n "${S11_RESTART_BEFORE:-}" ] || { echo "$NOT_RUN"; return; }
+  [ "$S11_OB_DURING" = "$S11_OB_BEFORE" ] || { echo "GAGAL outbox bertambah saat jaringan putus (sebelum=$S11_OB_BEFORE, selama=$S11_OB_DURING)"; return; }
+  o=$(ob_status "$S11_EVENT_ID" "$TEST_ID")
+  [ "$o" = PUBLISHED ] || { echo "GAGAL outbox event S11 $S11_EVENT_ID berstatus '${o:-tidak ada}', bukan PUBLISHED"; return; }
+  i=$(ib_status "$S11_EVENT_ID")
+  case "$i" in
+    SUCCESS|IGNORED_OLD_EVENT) ;;
+    *) echo "GAGAL inbox event S11 $S11_EVENT_ID berstatus '${i:-tidak ada}'"; return ;;
+  esac
+  r_now=$(container_restart_count cloud-publisher)
+  [ "$r_now" = "$S11_RESTART_BEFORE" ] || { echo "GAGAL RestartCount publisher berubah (sebelum=$S11_RESTART_BEFORE, sekarang=$r_now)"; return; }
+  if cs=$(cs_equal "$TEST_ID"); then
+    echo "LULUS outbox tetap saat putus ($S11_OB_DURING), event $S11_EVENT_ID $i setelah pulih, RestartCount publisher tetap $r_now, checksum sama ($cs)"
+  else
+    echo "GAGAL checksum beda: $cs"
+  fi
+}
+
 c_g1() {
   local out
   [ -f "$OUT_DIR/publisher.log" ] && [ -f "$OUT_DIR/consumer.log" ] || { echo "GAGAL log aplikasi belum ada"; return; }
@@ -277,6 +297,16 @@ c_g2() {
   fi
 }
 
+c_g3() {
+  local tot
+  tot=$(bash .e2e/staging/apps.sh restarts 2>/dev/null | tail -1)
+  if [ "$tot" = 0 ]; then
+    echo "LULUS total RestartCount publisher + consumer = 0"
+  else
+    echo "GAGAL total RestartCount publisher + consumer = ${tot:-?}, seharusnya 0"
+  fi
+}
+
 want() {
   [ -n "$ARGS" ] || return 0
   case " $ARGS " in
@@ -302,7 +332,10 @@ emit() { # $1=ID $2=fungsi
 }
 
 main() {
-  local rows
+  local rows rp rc
+  if [ "$READY" -eq 1 ]; then
+    refresh_logs
+  fi
   emit S1 c_s1
   emit S2 c_s2
   emit S3 c_s3
@@ -313,9 +346,15 @@ main() {
   emit S8 c_s8
   emit S9 c_s9
   emit S10 c_s10
+  emit S11 c_s11
   emit G1 c_g1
   emit G2 c_g2
+  emit G3 c_g3
   if [ "$READY" -eq 1 ]; then
+    rp=$(container_restart_count cloud-publisher)
+    rc=$(container_restart_count local-consumer)
+    echo "MODE docker project=$(compose_project) restart_publisher=$rp restart_consumer=$rc"
+    echo "PROBE-DBLOKAL HASIL=${PROBE_DBLOKAL_HASIL:-BELUM} log_gagal_db=${PROBE_DBLOKAL_LOG_GAGAL:-0} event=${PROBE_EVENT_ID:-belum}"
     echo "INFO outbox per destination_queue dan status untuk queue selain pelabuhan uji (bahan K3; tidak dihitung):"
     rows=$(dq "SELECT destination_queue, status, COUNT(*) FROM integration_outbox WHERE destination_queue<>'$(test_queue)' GROUP BY destination_queue, status ORDER BY 1, 2" | tr '\t' ' ')
     if [ -n "$rows" ]; then

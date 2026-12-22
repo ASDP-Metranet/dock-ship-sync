@@ -1,0 +1,68 @@
+# Dijalankan hanya lewat .e2e/staging/apps.sh, yang mengekspor semua variabel di bawah dari staging.env.
+# Jangan menulis nilai di file ini.
+services:
+  local-mysql:
+    image: mysql:8.0
+    environment:
+      TZ: Asia/Jakarta
+      MYSQL_ROOT_PASSWORD: ${LOCAL_DB_PASSWORD}
+      MYSQL_DATABASE: ${LOCAL_DB_NAME}
+    ports:
+      - "127.0.0.1:${LOCAL_DB_PORT}:3306"
+    volumes:
+      - local-mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+  cloud-publisher:
+    image: eclipse-temurin:17-jre
+    entrypoint: ["java", "-Duser.timezone=Asia/Jakarta", "-Dloader.path=/app/lib", "-cp", "/app/app.jar",
+                 "org.springframework.boot.loader.launch.PropertiesLauncher"]
+    restart: unless-stopped
+    environment:
+      TZ: Asia/Jakarta
+      SPRING_DATASOURCE_URL: ${DSS_DEV_DB_URL}
+      SPRING_DATASOURCE_USERNAME: ${DEV_DB_USER}
+      SPRING_DATASOURCE_PASSWORD: ${DEV_DB_PASSWORD}
+      PUBLISHER_STUCK_CHECK_DELAY_MS: "10000"
+      PUBLISHER_PROCESSING_TIMEOUT_SECONDS: "60"
+      JMS_JNDI_INITIAL_CONTEXT_FACTORY: ${JMS_JNDI_INITIAL_CONTEXT_FACTORY}
+      JMS_JNDI_PROVIDER_URL: ${DSS_JMS_PROVIDER_URL}
+      JMS_JNDI_CONNECTION_FACTORY: ${JMS_JNDI_CONNECTION_FACTORY}
+      JMS_USERNAME: ${JMS_USERNAME}
+      JMS_PASSWORD: ${JMS_PASSWORD}
+      JMS_JNDI_EXTRA_PROPERTIES_FILE: ${DSS_JNDI_EXTRA_IN_CONTAINER}
+    volumes:
+      - ${DSS_PUB_JAR}:/app/app.jar:ro
+      - ${DSS_EMS_LIB}:/app/lib:ro
+      - ${DSS_JNDI_EXTRA_FILE}:/app/jndi-extra.properties:ro
+  local-consumer:
+    image: eclipse-temurin:17-jre
+    entrypoint: ["java", "-Duser.timezone=Asia/Jakarta", "-Dloader.path=/app/lib", "-cp", "/app/app.jar",
+                 "org.springframework.boot.loader.launch.PropertiesLauncher"]
+    restart: unless-stopped
+    depends_on:
+      local-mysql:
+        condition: service_healthy
+    environment:
+      TZ: Asia/Jakarta
+      SPRING_DATASOURCE_URL: jdbc:mysql://local-mysql:3306/${LOCAL_DB_NAME}
+      SPRING_DATASOURCE_USERNAME: ${LOCAL_DB_USER}
+      SPRING_DATASOURCE_PASSWORD: ${LOCAL_DB_PASSWORD}
+      SITE_BRANCH_ID: ${E2E_BRANCH_ID}
+      SITE_HARBOR_ID: ${E2E_HARBOR_ID}
+      DOCK_SHIP_ERROR_QUEUE: ${DSS_ERROR_QUEUE}
+      JMS_JNDI_INITIAL_CONTEXT_FACTORY: ${JMS_JNDI_INITIAL_CONTEXT_FACTORY}
+      JMS_JNDI_PROVIDER_URL: ${DSS_JMS_PROVIDER_URL}
+      JMS_JNDI_CONNECTION_FACTORY: ${JMS_JNDI_CONNECTION_FACTORY}
+      JMS_USERNAME: ${JMS_USERNAME}
+      JMS_PASSWORD: ${JMS_PASSWORD}
+      JMS_JNDI_EXTRA_PROPERTIES_FILE: ${DSS_JNDI_EXTRA_IN_CONTAINER}
+    volumes:
+      - ${DSS_CON_JAR}:/app/app.jar:ro
+      - ${DSS_EMS_LIB}:/app/lib:ro
+      - ${DSS_JNDI_EXTRA_FILE}:/app/jndi-extra.properties:ro
+volumes:
+  local-mysql-data:

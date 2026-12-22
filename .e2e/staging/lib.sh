@@ -293,3 +293,44 @@ state_load() {
 }
 
 new_uuid() { uuidgen | tr 'A-Z' 'a-z'; }
+
+# ---- pembantu mode Docker (project compose)
+compose_project() { echo "${E2E_COMPOSE_PROJECT:-dss-e2e}"; }
+
+docker_host() {
+  case "$1" in
+    127.0.0.1|localhost) echo "host.docker.internal" ;;
+    *) echo "$1" ;;
+  esac
+}
+
+docker_jms_url() {
+  printf '%s' "$1" | sed -E 's#(://)(127\.0\.0\.1|localhost)(:|/|,|$)#\1host.docker.internal\3#g'
+}
+
+refresh_logs() {
+  bash .e2e/staging/apps.sh logs >/dev/null 2>&1
+}
+
+compose_service_cid() { # $1=nama service compose
+  docker ps -a --filter "label=com.docker.compose.project=$(compose_project)" --filter "label=com.docker.compose.service=$1" -q 2>/dev/null | head -1
+}
+
+local_mysql_running() {
+  local cid st
+  cid=$(compose_service_cid local-mysql)
+  [ -n "$cid" ] || return 1
+  st=$(docker inspect -f '{{.State.Status}}' "$cid" 2>/dev/null)
+  [ "$st" = running ]
+}
+
+container_restart_count() { # $1=nama service compose
+  local cid rc
+  cid=$(compose_service_cid "$1")
+  if [ -z "$cid" ]; then
+    echo 0
+    return 0
+  fi
+  rc=$(docker inspect -f '{{.RestartCount}}' "$cid" 2>/dev/null)
+  echo "${rc:-0}"
+}

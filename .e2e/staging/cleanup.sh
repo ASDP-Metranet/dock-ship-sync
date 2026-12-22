@@ -51,13 +51,20 @@ fi
 
 count_all() {
   C_DEV=$(sql_dev "SELECT COUNT(*) FROM dock_ship WHERE id IN ($IN_LIST)")
-  C_LOC=$(sql_local "SELECT COUNT(*) FROM dock_ship WHERE id IN ($IN_LIST)")
-  C_INB=$(sql_local "SELECT COUNT(*) FROM integration_inbox WHERE aggregate_id IN ($IN_LIST)")
-  C_SYN=$(sql_local "SELECT COUNT(*) FROM integration_sync_state WHERE aggregate_id IN ($IN_LIST)")
   echo "dock_ship (DB dev): ${C_DEV:-?}"
-  echo "dock_ship (DB lokal): ${C_LOC:-?}"
-  echo "integration_inbox (DB lokal): ${C_INB:-?}"
-  echo "integration_sync_state (DB lokal): ${C_SYN:-?}"
+  if [ "$MODE" = verify ] && ! local_mysql_running; then
+    C_LOC=0
+    C_INB=0
+    C_SYN=0
+    echo "INFO DB lokal (container) sudah tidak ada, dihitung 0"
+  else
+    C_LOC=$(sql_local "SELECT COUNT(*) FROM dock_ship WHERE id IN ($IN_LIST)")
+    C_INB=$(sql_local "SELECT COUNT(*) FROM integration_inbox WHERE aggregate_id IN ($IN_LIST)")
+    C_SYN=$(sql_local "SELECT COUNT(*) FROM integration_sync_state WHERE aggregate_id IN ($IN_LIST)")
+    echo "dock_ship (DB lokal): ${C_LOC:-?}"
+    echo "integration_inbox (DB lokal): ${C_INB:-?}"
+    echo "integration_sync_state (DB lokal): ${C_SYN:-?}"
+  fi
   SISA=$(( ${C_DEV:-0} + ${C_LOC:-0} + ${C_INB:-0} + ${C_SYN:-0} ))
 }
 

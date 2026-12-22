@@ -78,7 +78,7 @@ else
 fi
 
 if [ "$ENV_OK" -ne 1 ]; then
-  for n in P3 P4 P5 P6 P7 P8 P9 P10; do
+  for n in P3 P4 P5 P6 P7 P8 P9 P10 P11 P12; do
     p $n GAGAL "dilewati karena P2 gagal"
   done
   finish
@@ -135,7 +135,11 @@ if v=$(sql_local "SELECT VERSION()" 2>&1); then
   p P4 OK "DB lokal $LOCAL_DB_HOST:$LOCAL_DB_PORT/$LOCAL_DB_NAME versi server $v"
   LOCAL_OK=1
 else
-  p P4 GAGAL "DB lokal tidak terhubung: $(printf '%s' "$v" | head -1)"
+  if local_mysql_running; then
+    p P4 GAGAL "DB lokal tidak terhubung: $(printf '%s' "$v" | head -1)"
+  else
+    p P4 GAGAL "DB lokal tidak terhubung (container local-mysql belum berjalan; jalankan: apps.sh up-db): $(printf '%s' "$v" | head -1)"
+  fi
 fi
 
 # ---- P5..P8 DB dev
@@ -279,6 +283,69 @@ if [ "$ems_ok" -eq 1 ]; then
   p P10 OK "EMS:$ems_list"
 else
   p P10 GAGAL "EMS tidak terjangkau:$ems_list"
+fi
+
+# ---- P11 Docker Desktop & docker compose v2
+DOCKER_OK=0
+if dcv=$(docker compose version 2>&1) && docker info >/dev/null 2>&1; then
+  p P11 OK "$dcv; Docker daemon aktif"
+  DOCKER_OK=1
+else
+  p P11 GAGAL "Docker Desktop / docker compose v2 tidak siap"
+fi
+
+# ---- P12 konektivitas DB dev & EMS dari container sementara
+if [ "$DOCKER_OK" -eq 1 ]; then
+  p12_net=""
+  proj=$(compose_project)
+  if docker network inspect "${proj}_default" >/dev/null 2>&1; then
+    p12_net="--network ${proj}_default"
+  fi
+  p12_probe() { # $1=host $2=port
+    if [ -n "$p12_net" ]; then
+      docker run --rm --network "${proj}_default" --add-host=host.docker.internal:host-gateway \
+        -e T_HOST="$1" -e T_PORT="$2" eclipse-temurin:17-jre \
+        bash -c 'timeout 5 bash -c "exec 3<>/dev/tcp/$T_HOST/$T_PORT"' >/dev/null 2>&1
+    else
+      docker run --rm --add-host=host.docker.internal:host-gateway \
+        -e T_HOST="$1" -e T_PORT="$2" eclipse-temurin:17-jre \
+        bash -c 'timeout 5 bash -c "exec 3<>/dev/tcp/$T_HOST/$T_PORT"' >/dev/null 2>&1
+    fi
+  }
+  p12_fail=""
+  p12_dev_h=$(docker_host "$DEV_DB_HOST")
+  p12_dev_p=$DEV_DB_PORT
+  if p12_probe "$p12_dev_h" "$p12_dev_p"; then
+    p12_dev_desc="DB dev $p12_dev_h:$p12_dev_p(terjangkau)"
+  else
+    p12_fail="$p12_fail DB-dev($p12_dev_h:$p12_dev_p)"
+    p12_dev_desc=""
+  fi
+  p12_ems_ok=0
+  p12_ems_list=""
+  p12_ems_urls=$(docker_jms_url "$JMS_JNDI_PROVIDER_URL" | tr ',' ' ')
+  for u in $p12_ems_urls; do
+    hp=${u#*://}
+    hp=${hp%%/*}
+    host=${hp%%:*}
+    port=${hp##*:}
+    if p12_probe "$host" "$port"; then
+      p12_ems_ok=1
+      p12_ems_list="$p12_ems_list $host:$port(terjangkau)"
+    else
+      p12_ems_list="$p12_ems_list $host:$port(TIDAK terjangkau)"
+    fi
+  done
+  if [ "$p12_ems_ok" -ne 1 ]; then
+    p12_fail="$p12_fail EMS(${p12_ems_list# })"
+  fi
+  if [ -z "$p12_fail" ]; then
+    p P12 OK "dari container: $p12_dev_desc; EMS:$p12_ems_list"
+  else
+    p P12 GAGAL "dari container tidak terjangkau:$p12_fail"
+  fi
+else
+  p P12 GAGAL "dilewati karena P11 gagal"
 fi
 
 finish
