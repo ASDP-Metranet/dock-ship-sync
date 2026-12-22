@@ -6,12 +6,14 @@ spring:
   jackson:
     property-naming-strategy: SNAKE_CASE
 jms:
+  connection-factory-class: ${JMS_CONNECTION_FACTORY_CLASS:}
+  server-url: ${JMS_SERVER_URL:}
   username: ${JMS_USERNAME:}
   password: ${JMS_PASSWORD:}
   jndi:
-    initial-context-factory: ${JMS_JNDI_INITIAL_CONTEXT_FACTORY}
-    provider-url: ${JMS_JNDI_PROVIDER_URL}
-    connection-factory: ${JMS_JNDI_CONNECTION_FACTORY}
+    initial-context-factory: ${JMS_JNDI_INITIAL_CONTEXT_FACTORY:}
+    provider-url: ${JMS_JNDI_PROVIDER_URL:}
+    connection-factory: ${JMS_JNDI_CONNECTION_FACTORY:}
     extra-properties-file: ${JMS_JNDI_EXTRA_PROPERTIES_FILE:}
 sync:
   publisher-delay-ms: ${PUBLISHER_DELAY_MS:1000}

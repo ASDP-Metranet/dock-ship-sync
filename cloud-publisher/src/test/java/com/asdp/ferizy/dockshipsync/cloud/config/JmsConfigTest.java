@@ -34,4 +34,45 @@ class JmsConfigTest {
                 .isInstanceOf(NamingException.class);
         verify(ctx).close();
     }
+
+    @Test
+    void rejectsHalfConfiguredDirectMode() {
+        assertThatThrownBy(() -> JmsConfig.resolveTargetConnectionFactory(
+                "com.example.Factory", "", "", "", "", "", "", ""))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("JMS_CONNECTION_FACTORY_CLASS")
+                .hasMessageContaining("JMS_SERVER_URL");
+
+        assertThatThrownBy(() -> JmsConfig.resolveTargetConnectionFactory(
+                "", "tcp://broker:7222", "", "", "", "", "", ""))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("JMS_CONNECTION_FACTORY_CLASS")
+                .hasMessageContaining("JMS_SERVER_URL");
+    }
+
+    @Test
+    void rejectsDirectClassNotImplementingConnectionFactory() {
+        assertThatThrownBy(() -> JmsConfig.resolveTargetConnectionFactory(
+                "java.lang.String", "tcp://broker:7222", "", "", "", "", "", ""))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("java.lang.String");
+    }
+
+    @Test
+    void rejectsMissingRequiredJndiPropertiesWhenDirectModeEmpty() {
+        assertThatThrownBy(() -> JmsConfig.resolveTargetConnectionFactory(
+                "", "", "", "tcp://broker:7222", "CF", "", "", ""))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("JMS_JNDI_INITIAL_CONTEXT_FACTORY");
+
+        assertThatThrownBy(() -> JmsConfig.resolveTargetConnectionFactory(
+                "", "", "com.example.Initial", "", "CF", "", "", ""))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("JMS_JNDI_PROVIDER_URL");
+
+        assertThatThrownBy(() -> JmsConfig.resolveTargetConnectionFactory(
+                "", "", "com.example.Initial", "tcp://broker:7222", "", "", "", ""))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("JMS_JNDI_CONNECTION_FACTORY");
+    }
 }
