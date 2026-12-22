@@ -41,6 +41,10 @@ flowchart LR
 | K17 | TASK-5 dikerjakan Gemini (Antigravity) seluruhnya. Claude (chat perencana) memverifikasi setiap checkpoint dan hasil akhir. Eksekutor tidak commit; setelah tiap checkpoint disetujui, Akbar (atau perencana atas perintah Akbar) meng-commit hasil fase itu dengan author `Akbar <akbar.tahir89@gmail.com>`, tanpa `Co-Authored-By`. | — | Keputusan Akbar 2026-12-22 |
 | K18 | TASK-4 Fase B dan C dibatalkan dan diganti TASK-5 Fase C dan D. Fase A TASK-4 (mode koneksi langsung, commit 6caa109) tetap dipakai. | TASK-4 Fase B, C | Fase B/C ditulis untuk MySQL |
 
+**Revisi CP1 (2026-12-22):** isi trigger V5 diganti `SELECT ... INTO :NEW.updated_at FROM dual`, karena PL/SQL menolak `CAST(... AS TIMESTAMP(0))`
+(PLS-00103, ditemukan Gemini di CP1). Ekspresi K7 tetap sama, dijalankan lewat mesin SQL. Tes `skripCloudBisaDijalankanDuaKali` ditambah
+pemeriksaan `user_objects.status = 'VALID'` dan `user_errors` kosong, karena `user_triggers.status` tetap `ENABLED` walau trigger tidak valid.
+
 ## 3. Di luar lingkup
 
 - Memindahkan data Ferizy dari MySQL ke Oracle, dan DDL `dock_ship` produksi (milik tim migrasi/DBA). Bila DDL produksi nanti berbeda dari §4.1, perlu task baru.
@@ -171,7 +175,7 @@ CREATE OR REPLACE TRIGGER trg_dock_ship_updated_at
 BEFORE UPDATE ON dock_ship
 FOR EACH ROW
 BEGIN
-  :NEW.updated_at := CAST(SYSTIMESTAMP AT TIME ZONE 'Asia/Jakarta' AS TIMESTAMP(0));
+  SELECT CAST(SYSTIMESTAMP AT TIME ZONE 'Asia/Jakarta' AS TIMESTAMP(0)) INTO :NEW.updated_at FROM dual;
 END;
 /
 ```
@@ -230,7 +234,7 @@ Semua di paket `acceptance`, memakai `OracleTestDatabase` (K12) dengan schema se
 | `OracleUpdatedAtTriggerAcceptanceTest` (cloud) | `updateTanpaUpdatedAtMengisiJamWibDanTertangkapPoller` | Baris dengan `updated_at` 2020-01-01 di-UPDATE tanpa menyentuh `updated_at` → `updated_at` berada dalam ±5 detik dari `LocalDateTime.now(ZoneId.of("Asia/Jakarta"))`; setelah `pollOnce()` (lag 0) ada 1 baris outbox untuk id itu |
 | `OracleUpdatedAtTriggerAcceptanceTest` (cloud) | `updateDenganUpdatedAtLamaTetapDitimpaTrigger` | `UPDATE ... SET updated_at = TIMESTAMP '2020-01-01 00:00:00'` → nilai tersimpan tetap ±5 detik dari jam WIB sekarang |
 | `OracleKeysetOrderAcceptanceTest` (cloud) | `checkpointAwalMembacaSemuaIdTermasukHurufDanAngka` | `pollOnce()` pertama tidak error (checkpoint `' '`); lalu (setelah ≥1,1 detik) 5 baris dengan `updated_at` sama dan id `20261121143816014916800`, `20261121193521086947200`, `DUMMY-ADMIN-MIX-20261110`, `DUMMY-MANIFEST-PED-20261110`, `abc-lower-1`; dengan batch 2 dan lag 0, `pollOnce()` diulang sampai 0 (maks. 10 kali) → 5 `aggregate_id` berbeda di outbox; `NLS_SORT` dan `NLS_COMP` sesi dari DataSource aplikasi = `BINARY` |
-| `OracleMigrationIdempotencyAcceptanceTest` (cloud) | `skripCloudBisaDijalankanDuaKali` | `test-dock-ship-schema.sql` + V1–V5 dijalankan dua kali (ScriptUtils, separator `/`) tanpa error; `user_tables` memuat `DOCK_SHIP`, `INTEGRATION_OUTBOX`, `INTEGRATION_POLL_CHECKPOINT`, `INTEGRATION_POLL_ERROR`; trigger `TRG_DOCK_SHIP_UPDATED_AT` berstatus `ENABLED`; indeks `IDX_DOCK_SHIP_UPDATED_AT_ID` ada |
+| `OracleMigrationIdempotencyAcceptanceTest` (cloud) | `skripCloudBisaDijalankanDuaKali` | `test-dock-ship-schema.sql` + V1–V5 dijalankan dua kali (ScriptUtils, separator `/`) tanpa error; `user_tables` memuat `DOCK_SHIP`, `INTEGRATION_OUTBOX`, `INTEGRATION_POLL_CHECKPOINT`, `INTEGRATION_POLL_ERROR`; trigger `TRG_DOCK_SHIP_UPDATED_AT` berstatus `ENABLED` di `user_triggers` **dan** `VALID` di `user_objects`, serta `user_errors` untuk trigger itu kosong; indeks `IDX_DOCK_SHIP_UPDATED_AT_ID` ada |
 | `LocalOracleUpsertAcceptanceTest` (lokal) | `upsertDuaKaliMempertahankanKolomManifestDanTanpaTrigger` | Event E1 (`approve_manifest=true`, `id_pkk='PKK-1'`) lalu E2 yang lebih baru (`approve_manifest` dan `id_pkk` null, `gs_regu='B'`) lewat `DockShipSynchronizer.synchronize` → `gs_regu='B'`, `approve_manifest=1`, `id_pkk='PKK-1'`, `updated_at` sama persis dengan nilai E2; `user_triggers` untuk `DOCK_SHIP` = 0 |
 | `LocalOracleMigrationIdempotencyAcceptanceTest` (lokal) | `skripLokalBisaDijalankanDuaKali` | `test-dock-ship-schema.sql` + V1–V2 lokal dua kali tanpa error; `user_tables` memuat `DOCK_SHIP`, `INTEGRATION_INBOX`, `INTEGRATION_SYNC_STATE`; `user_triggers` = 0 |
 
