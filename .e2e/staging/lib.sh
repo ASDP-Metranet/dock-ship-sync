@@ -1,38 +1,32 @@
 #!/bin/bash
-# lib.sh — fungsi bersama harness e2e staging (DB dev ASDP + EMS staging). Di-source oleh skrip lain.
-# Semua path relatif ke root repo. Nilai rahasia tidak pernah dicetak.
+# lib.sh — fungsi bersama harness e2e staging (Oracle dev ASDP + EMS staging). Di-source oleh skrip lain.
+# Semua path relatif ke root repo. Nilai rahasia tidak pernah dicetak atau ditulis ke file/argumen perintah.
 set -u
 cd "$(dirname "${BASH_SOURCE[0]}")/../.." || exit 2
 
 STAGING_DIR=.e2e/staging
-# Tiga variabel di bawah hanya diubah oleh rehearsal.sh (latihan lokal); default = lingkungan nyata.
+COMPOSE_FILE=$STAGING_DIR/docker-compose.e2e.yml
+# Variabel di bawah bisa diubah oleh rehearsal.sh (latihan lokal); default = lingkungan nyata.
 OUT_DIR=${E2E_OUT_DIR:-$STAGING_DIR/out}
 ENV_FILE=${E2E_ENV_FILE:-$STAGING_DIR/staging.env}
-DDL_DEV_FILE=${E2E_DDL_FILE:-docs/ddl/dock_ship-dev.sql}
+DDL_ORACLE_FILE=docs/ddl/dock_ship-oracle.sql
 MIG_CLOUD=cloud-publisher/src/main/resources/db/migration
 MIG_LOCAL=local-consumer/src/main/resources/db/migration
 
-# 26 kolom kontrak: persis urutan kolom INSERT di DockShipSynchronizer.java
+NOW_WIB="CAST(SYSTIMESTAMP AT TIME ZONE 'Asia/Jakarta' AS TIMESTAMP(0))"
+
+# 26 kolom kontrak: persis urutan kolom di DockShipSynchronizer.java dan docs/ddl/dock_ship-oracle.sql
 CONTRACT_COLUMNS="id,branch_id,harbor_id,route_id,ship_id,dock_id,dock_price,ship_grt,bea_call,bea_sandar,bea_kepil,gs_shift,gs_regu,gs_rekap,dock_time,created_at,pend_hewan,pend_curah,pend_pos,updated_at,id_pkk,approved_by_operator,manifest_approved_at,manifest_document_url,approve_manifest,tootlip"
 
-# Semua variabel di staging.env.example kecuali JMS_JNDI_EXTRA_PROPERTIES_FILE, JMS_USERNAME, JMS_PASSWORD
-REQUIRED_VARS="DEV_DB_HOST DEV_DB_PORT DEV_DB_NAME DEV_DB_USER DEV_DB_PASSWORD LOCAL_DB_HOST LOCAL_DB_PORT LOCAL_DB_NAME LOCAL_DB_USER LOCAL_DB_PASSWORD E2E_BRANCH_ID E2E_HARBOR_ID JMS_JNDI_INITIAL_CONTEXT_FACTORY JMS_JNDI_PROVIDER_URL JMS_JNDI_CONNECTION_FACTORY EMS_LIB_DIR"
+# Variabel wajib di luar mode JMS (mode JMS dicek terpisah: mode langsung ATAU mode JNDI lengkap)
+REQUIRED_VARS="DEV_DB_HOST DEV_DB_PORT DEV_DB_SERVICE DEV_DB_USER DEV_DB_PASSWORD LOCAL_DB_HOST LOCAL_DB_PORT LOCAL_DB_SERVICE LOCAL_DB_USER LOCAL_DB_PASSWORD LOCAL_DB_ADMIN_PASSWORD E2E_BRANCH_ID E2E_HARBOR_ID EMS_LIB_DIR"
 
 mkdir -p "$OUT_DIR"
 chmod 700 "$OUT_DIR"
 
-# ---- alat: mysql-client (keg-only di Homebrew) dan Java 17 (AGENTS.md §4)
+# ---- alat: Java 17 (AGENTS.md §4)
 setup_tools() {
-  local p jh
-  if ! command -v mysql >/dev/null 2>&1; then
-    if command -v brew >/dev/null 2>&1; then
-      p=$(brew --prefix mysql-client 2>/dev/null)
-      if [ -n "$p" ] && [ -d "$p/bin" ]; then
-        PATH="$p/bin:$PATH"
-        export PATH
-      fi
-    fi
-  fi
+  local jh
   if command -v brew >/dev/null 2>&1; then
     jh=$(brew --prefix openjdk@17 2>/dev/null)
     if [ -n "$jh" ] && [ -d "$jh" ]; then
@@ -71,36 +65,48 @@ read_env_file() {
 
 # Cetak nama variabel wajib yang kosong (hanya nama, tidak pernah nilai), dipisah spasi.
 env_missing() {
-  local v val out=""
+  local v val out="" has_cls=0 has_url=0
   for v in $REQUIRED_VARS; do
     eval "val=\${$v:-}"
     if [ -z "$val" ]; then
       out="$out $v"
     fi
   done
+  [ -n "${JMS_CONNECTION_FACTORY_CLASS:-}" ] && has_cls=1
+  [ -n "${JMS_SERVER_URL:-}" ] && has_url=1
+  if [ "$has_cls" -ne "$has_url" ]; then
+    [ "$has_cls" -eq 0 ] && out="$out JMS_CONNECTION_FACTORY_CLASS"
+    [ "$has_url" -eq 0 ] && out="$out JMS_SERVER_URL"
+  elif [ "$has_cls" -eq 0 ]; then
+    for v in JMS_JNDI_INITIAL_CONTEXT_FACTORY JMS_JNDI_PROVIDER_URL JMS_JNDI_CONNECTION_FACTORY; do
+      eval "val=\${$v:-}"
+      if [ -z "$val" ]; then
+        out="$out $v"
+      fi
+    done
+  fi
   echo "${out# }"
 }
 
-write_cnf() { # $1=nama $2=host $3=port $4=user $5=password $6=database
-  local f="$OUT_DIR/$1.cnf" pw
-  pw=$(printf '%s' "$5" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g')
-  (
-    umask 077
-    {
-      printf '[client]\n'
-      printf 'host=%s\n' "$2"
-      printf 'port=%s\n' "$3"
-      printf 'user=%s\n' "$4"
-      printf 'password="%s"\n' "$pw"
-      printf 'database=%s\n' "$6"
-    } > "$f"
-  )
-  chmod 600 "$f"
-}
-
-write_cnfs() {
-  write_cnf dev "$DEV_DB_HOST" "$DEV_DB_PORT" "$DEV_DB_USER" "$DEV_DB_PASSWORD" "$DEV_DB_NAME"
-  write_cnf local "$LOCAL_DB_HOST" "$LOCAL_DB_PORT" "$LOCAL_DB_USER" "$LOCAL_DB_PASSWORD" "$LOCAL_DB_NAME"
+# Set nilai default kosong untuk variabel compose agar `docker compose exec` tidak mencetak peringatan.
+_export_compose_defaults() {
+  export JMS_CONNECTION_FACTORY_CLASS="${JMS_CONNECTION_FACTORY_CLASS:-}"
+  export JMS_SERVER_URL="${JMS_SERVER_URL:-}"
+  export JMS_JNDI_INITIAL_CONTEXT_FACTORY="${JMS_JNDI_INITIAL_CONTEXT_FACTORY:-}"
+  export JMS_JNDI_PROVIDER_URL="${JMS_JNDI_PROVIDER_URL:-}"
+  export JMS_JNDI_CONNECTION_FACTORY="${JMS_JNDI_CONNECTION_FACTORY:-}"
+  export JMS_USERNAME="${JMS_USERNAME:-}"
+  export JMS_PASSWORD="${JMS_PASSWORD:-}"
+  export DSS_DEV_DB_URL="${DSS_DEV_DB_URL:-}"
+  export DSS_DEV_DB_SCHEMA="${DSS_DEV_DB_SCHEMA:-}"
+  export DSS_JMS_SERVER_URL="${DSS_JMS_SERVER_URL:-}"
+  export DSS_JMS_PROVIDER_URL="${DSS_JMS_PROVIDER_URL:-}"
+  export DSS_JNDI_EXTRA_IN_CONTAINER="${DSS_JNDI_EXTRA_IN_CONTAINER:-}"
+  export DSS_PUB_JAR="${DSS_PUB_JAR:-/dev/null}"
+  export DSS_CON_JAR="${DSS_CON_JAR:-/dev/null}"
+  export DSS_EMS_LIB="${DSS_EMS_LIB:-/dev/null}"
+  export DSS_JNDI_EXTRA_FILE="${DSS_JNDI_EXTRA_FILE:-/dev/null}"
+  export DSS_ERROR_QUEUE="${DSS_ERROR_QUEUE:-}"
 }
 
 # Gagal jelas bila staging.env tidak ada atau ada variabel wajib kosong.
@@ -119,34 +125,93 @@ load_env() {
   case "$E2E_BRANCH_ID$E2E_HARBOR_ID" in
     *[!0-9]*) echo "GALAT: E2E_BRANCH_ID dan E2E_HARBOR_ID harus angka" >&2; return 1 ;;
   esac
-  write_cnfs
+  _export_compose_defaults
   return 0
 }
 
-# ---- akses DB (password hanya lewat --defaults-extra-file, tidak pernah di argumen)
-_mysql() { # $1=dev|local; sisanya argumen mysql
-  local n=$1
-  shift
-  mysql --defaults-extra-file="$OUT_DIR/$n.cnf" --protocol=TCP "$@"
+# ---- schema Oracle
+dev_schema() {
+  printf '%s' "${DEV_DB_SCHEMA:-$DEV_DB_USER}" | tr 'a-z' 'A-Z'
 }
-sql_db() { _mysql "$1" -N -B -e "$2"; }          # $1=dev|local $2=sql
-sql_raw() { _mysql "$1" -N -B -r -e "$2"; }      # tanpa escape newline (untuk SHOW CREATE TABLE)
-sql_in() { _mysql "$1" -N -B; }                  # SQL dari stdin
+local_schema() {
+  printf '%s' "$LOCAL_DB_USER" | tr 'a-z' 'A-Z'
+}
+
+# ---- akses DB lewat sqlplus di dalam container local-oracle (PLAN-3 K13)
+# Password hanya dikirim lewat stdin CONNECT, tidak pernah lewat argumen perintah atau file.
+_sqlplus_header() { # $1=dev|local $2=csv|raw|ddl
+  local target=$1 mode=$2 u pw h p svc sch
+  if [ "$target" = dev ]; then
+    u=$DEV_DB_USER
+    pw=$DEV_DB_PASSWORD
+    h=$(docker_host "$DEV_DB_HOST")
+    p=$DEV_DB_PORT
+    svc=$DEV_DB_SERVICE
+    sch=$(dev_schema)
+  else
+    u=$LOCAL_DB_USER
+    pw=$LOCAL_DB_PASSWORD
+    h=localhost
+    p=1521
+    svc=$LOCAL_DB_SERVICE
+    sch=$(local_schema)
+  fi
+  printf '%s\n' "SET DEFINE OFF SQLBLANKLINES ON FEEDBACK OFF HEADING OFF PAGESIZE 0 LINESIZE 32767 TRIMSPOOL ON TRIMOUT ON VERIFY OFF ECHO OFF"
+  if [ "$mode" = csv ]; then
+    printf '%s\n' "SET MARKUP CSV ON DELIMITER '|' QUOTE OFF"
+  elif [ "$mode" = raw ]; then
+    printf '%s\n' "SET LONG 100000 LONGCHUNKSIZE 100000"
+  fi
+  printf '%s\n' "WHENEVER SQLERROR EXIT FAILURE"
+  printf '%s\n' "WHENEVER OSERROR EXIT FAILURE"
+  printf 'CONNECT %s/"%s"@//%s:%s/%s\n' "$u" "$pw" "$h" "$p" "$svc"
+  printf 'ALTER SESSION SET NLS_SORT=BINARY NLS_COMP=BINARY CURRENT_SCHEMA=%s;\n' "$sch"
+}
+
+_sqlplus_run() { # $1=dev|local $2=csv|raw|ddl; SQL dari stdin
+  local target=$1 mode=$2
+  _export_compose_defaults
+  {
+    _sqlplus_header "$target" "$mode"
+    cat
+    printf '\nEXIT\n'
+  } | docker compose -p "$(compose_project)" -f .e2e/staging/docker-compose.e2e.yml exec -T local-oracle sqlplus -S -L /nolog
+}
+
+sql_db() { # $1=dev|local $2=sql
+  local sql=$2 out rc
+  case "$sql" in
+    *';'|*'/') ;;
+    *) sql="$sql;" ;;
+  esac
+  out=$(printf '%s\n' "$sql" | _sqlplus_run "$1" csv)
+  rc=$?
+  if [ "$rc" -ne 0 ]; then
+    printf '%s\n' "$out" >&2
+    return "$rc"
+  fi
+  printf '%s\n' "$out" | sed '/^[[:space:]]*$/d'
+}
+
+sql_raw() { # $1=dev|local $2=sql (untuk CLOB / DBMS_METADATA tanpa CSV)
+  local sql=$2
+  case "$sql" in
+    *';'|*'/') ;;
+    *) sql="$sql;" ;;
+  esac
+  printf '%s\n' "$sql" | _sqlplus_run "$1" raw
+}
+
+sql_in() { # $1=dev|local; SQL dari stdin (format '/' per PLAN-3 K5)
+  _sqlplus_run "$1" ddl
+}
+
 sql_dev() { sql_db dev "$1"; }
 sql_local() { sql_db local "$1"; }
 
 # ---- pelabuhan uji
 _num() { echo $((10#$1)); }
 test_queue() { printf 'FERIZY.DOCK_SHIP.BRANCH.%03d.HARBOR.%03d' "$(_num "$E2E_BRANCH_ID")" "$(_num "$E2E_HARBOR_ID")"; }
-# Pelabuhan asal baris sumber. Default = pelabuhan uji; E2E_SOURCE_BRANCH_ID/E2E_SOURCE_HARBOR_ID (opsional,
-# deviasi K6 atas permintaan Akbar) memungkinkan baris disalin dari pelabuhan lain lalu dipindah ke pelabuhan uji.
-src_where() {
-  echo "branch_id=$(_num "${E2E_SOURCE_BRANCH_ID:-$E2E_BRANCH_ID}") AND harbor_id=$(_num "${E2E_SOURCE_HARBOR_ID:-$E2E_HARBOR_ID}")"
-}
-src_differs() {
-  [ -n "${E2E_SOURCE_BRANCH_ID:-}" ] && [ -n "${E2E_SOURCE_HARBOR_ID:-}" ] || return 1
-  [ "$(_num "$E2E_SOURCE_BRANCH_ID")" != "$(_num "$E2E_BRANCH_ID")" ] || [ "$(_num "$E2E_SOURCE_HARBOR_ID")" != "$(_num "$E2E_HARBOR_ID")" ]
-}
 error_queue() { printf 'FERIZY.DOCK_SHIP.ERROR.BRANCH.%03d.HARBOR.%03d' "$(_num "$E2E_BRANCH_ID")" "$(_num "$E2E_HARBOR_ID")"; }
 
 # id yang aman diselipkan ke SQL (huruf, angka, titik, garis bawah, strip)
@@ -157,34 +222,66 @@ safe_id() {
   return 0
 }
 
+# Checksum 26 kolom kontrak sesuai PLAN-3 §4.6
 checksum_sql() { # $1=id
   if ! safe_id "$1"; then
     echo "GALAT: id tidak aman: $1" >&2
     return 1
   fi
-  echo "SELECT MD5(CONCAT_WS('|', $CONTRACT_COLUMNS)) FROM dock_ship WHERE id='$1'"
+  cat <<EOF
+SELECT RAWTOHEX(STANDARD_HASH(
+  NVL(id,'~')||'|'||NVL(TO_CHAR(branch_id),'~')||'|'||NVL(TO_CHAR(harbor_id),'~')||'|'||
+  NVL(TO_CHAR(route_id),'~')||'|'||NVL(TO_CHAR(ship_id),'~')||'|'||NVL(TO_CHAR(dock_id),'~')||'|'||
+  NVL(TO_CHAR(dock_price),'~')||'|'||NVL(TO_CHAR(ship_grt),'~')||'|'||NVL(TO_CHAR(bea_call),'~')||'|'||
+  NVL(TO_CHAR(bea_sandar),'~')||'|'||NVL(TO_CHAR(bea_kepil),'~')||'|'||NVL(gs_shift,'~')||'|'||
+  NVL(gs_regu,'~')||'|'||NVL(TO_CHAR(gs_rekap,'YYYY-MM-DD HH24:MI:SS'),'~')||'|'||
+  NVL(TO_CHAR(dock_time,'YYYY-MM-DD HH24:MI:SS'),'~')||'|'||
+  NVL(TO_CHAR(created_at,'YYYY-MM-DD HH24:MI:SS'),'~')||'|'||
+  NVL(TO_CHAR(pend_hewan),'~')||'|'||NVL(TO_CHAR(pend_curah),'~')||'|'||NVL(TO_CHAR(pend_pos),'~')||'|'||
+  NVL(TO_CHAR(updated_at,'YYYY-MM-DD HH24:MI:SS'),'~')||'|'||NVL(id_pkk,'~')||'|'||
+  NVL(approved_by_operator,'~')||'|'||
+  NVL(TO_CHAR(manifest_approved_at,'YYYY-MM-DD HH24:MI:SS'),'~')||'|'||
+  NVL(manifest_document_url,'~')||'|'||NVL(TO_CHAR(approve_manifest),'~')||'|'||
+  NVL(TO_CHAR(tootlip),'~'), 'MD5'))
+FROM dock_ship WHERE id='$1'
+EOF
 }
 
-# ---- pemeriksaan objek skema (dipakai preflight P8/P9 dan migrate.sh --verify)
+# ---- pemeriksaan objek skema Oracle (dipakai preflight P8/P9 dan migrate.sh --verify)
 # Return 0 = ada, 1 = tidak ada, 2 = query gagal
 _count_gt0() { # $1=dev|local $2=sql COUNT
   local n
   if ! n=$(sql_db "$1" "$2" 2>/dev/null); then
     return 2
   fi
-  if [ "${n:-0}" -gt 0 ]; then
+  n=$(printf '%s' "$n" | tr -d '[:space:]')
+  if [ -n "$n" ] && [ "$n" -gt 0 ] 2>/dev/null; then
     return 0
   fi
   return 1
 }
+
+_owner_of() { # $1=dev|local
+  if [ "$1" = dev ]; then dev_schema; else local_schema; fi
+}
+
 db_has_table() { # $1=dev|local $2=tabel
-  _count_gt0 "$1" "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='$2'"
+  local own tbl
+  own=$(_owner_of "$1")
+  tbl=$(printf '%s' "$2" | tr 'a-z' 'A-Z')
+  _count_gt0 "$1" "SELECT COUNT(*) FROM all_tables WHERE owner='$own' AND table_name='$tbl'"
 }
-db_has_column() { # $1=dev|local $2=tabel $3=kolom
-  _count_gt0 "$1" "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='$2' AND column_name='$3'"
+
+db_has_updated_index() { # $1=dev|local
+  local own
+  own=$(_owner_of "$1")
+  _count_gt0 "$1" "SELECT COUNT(*) FROM all_indexes WHERE owner='$own' AND index_name='IDX_DOCK_SHIP_UPDATED_AT_ID'"
 }
-db_has_updated_index() { # indeks pada dock_ship yang kolom pertamanya updated_at
-  _count_gt0 "$1" "SELECT COUNT(*) FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name='dock_ship' AND column_name='updated_at' AND seq_in_index=1"
+
+db_has_updated_trigger() { # $1=dev|local
+  local own
+  own=$(_owner_of "$1")
+  _count_gt0 "$1" "SELECT COUNT(*) FROM all_triggers t JOIN all_objects o ON o.owner=t.owner AND o.object_name=t.trigger_name AND o.object_type='TRIGGER' WHERE t.owner='$own' AND t.trigger_name='TRG_DOCK_SHIP_UPDATED_AT' AND t.status='ENABLED' AND o.status='VALID'"
 }
 
 VO_BELUM=0
@@ -200,77 +297,18 @@ _vo() { # $1=label $2=kode status dari db_has_*
 verify_objects() {
   VO_BELUM=0
   if [ "$1" = dev ]; then
-    db_has_table dev integration_outbox;                       _vo "tabel integration_outbox" $?
-    db_has_column dev integration_outbox processing_started_at; _vo "kolom integration_outbox.processing_started_at" $?
-    db_has_table dev integration_poll_checkpoint;               _vo "tabel integration_poll_checkpoint" $?
-    db_has_table dev integration_poll_error;                    _vo "tabel integration_poll_error" $?
-    db_has_updated_index dev;                                   _vo "index dock_ship dengan kolom pertama updated_at" $?
+    db_has_table dev DOCK_SHIP;                    _vo "tabel DOCK_SHIP" $?
+    db_has_table dev INTEGRATION_OUTBOX;           _vo "tabel INTEGRATION_OUTBOX" $?
+    db_has_table dev INTEGRATION_POLL_CHECKPOINT;  _vo "tabel INTEGRATION_POLL_CHECKPOINT" $?
+    db_has_table dev INTEGRATION_POLL_ERROR;       _vo "tabel INTEGRATION_POLL_ERROR" $?
+    db_has_updated_index dev;                      _vo "indeks IDX_DOCK_SHIP_UPDATED_AT_ID" $?
+    db_has_updated_trigger dev;                    _vo "trigger TRG_DOCK_SHIP_UPDATED_AT" $?
   else
-    db_has_table local dock_ship;                               _vo "tabel dock_ship" $?
-    db_has_table local integration_inbox;                       _vo "tabel integration_inbox" $?
-    db_has_column local integration_inbox error_message;        _vo "kolom integration_inbox.error_message" $?
-    db_has_table local integration_sync_state;                  _vo "tabel integration_sync_state" $?
+    db_has_table local DOCK_SHIP;                  _vo "tabel DOCK_SHIP" $?
+    db_has_table local INTEGRATION_INBOX;          _vo "tabel INTEGRATION_INBOX" $?
+    db_has_table local INTEGRATION_SYNC_STATE;     _vo "tabel INTEGRATION_SYNC_STATE" $?
   fi
   echo "BELUM=$VO_BELUM"
-}
-
-# ---- DDL dock_ship
-ddl_fetch() { # $1=dev|local ; cetak DDL mentah
-  local raw tab
-  tab=$(printf '\t')
-  if ! raw=$(sql_raw "$1" "SHOW CREATE TABLE dock_ship" 2>/dev/null); then
-    return 1
-  fi
-  printf '%s\n' "$raw" | sed "1s/^dock_ship${tab}//"
-}
-
-# Buang bagian yang wajar berbeda antar versi/instalasi server.
-normalize_ddl() {
-  sed -E \
-    -e 's/ AUTO_INCREMENT=[0-9]+//' \
-    -e 's/ ROW_FORMAT=[A-Za-z]+//' \
-    -e 's/ USING BTREE//' \
-    -e 's#/\*![0-9]+ [^*]*\*/##g' \
-    -e 's/ DEFAULT CHARSET=[A-Za-z0-9_]+//' \
-    -e 's/ CHARSET=[A-Za-z0-9_]+//' \
-    -e 's/ COLLATE=[A-Za-z0-9_]+//' \
-    -e 's/ CHARACTER SET [A-Za-z0-9_]+//g' \
-    -e 's/ COLLATE [A-Za-z0-9_]+//g' \
-    -e 's/CONSTRAINT `[^`]*`/CONSTRAINT/' \
-    -e 's/(tinyint|smallint|mediumint|bigint|int)\([0-9]+\)/\1/g' \
-    -e '/^  KEY /d' \
-    -e 's/,[[:space:]]*$//' \
-    -e 's/[[:space:]]+$//' \
-    | tr 'A-Z' 'a-z' \
-    | sed -E -e 's/current_timestamp\(\)/current_timestamp/g' -e "s/default '([0-9.]+)'/default \\1/g"
-}
-
-# Cetak TIDAK_ADA | SAMA | BEDA (diff ke out/ddl.diff). Return 2 bila gagal membaca.
-local_ddl_status() {
-  local rc a b
-  db_has_table local dock_ship
-  rc=$?
-  if [ "$rc" -eq 1 ]; then
-    echo TIDAK_ADA
-    return 0
-  fi
-  if [ "$rc" -ne 0 ]; then
-    return 2
-  fi
-  a=$OUT_DIR/ddl-dev.norm
-  b=$OUT_DIR/ddl-local.norm
-  if ! ddl_fetch dev | normalize_ddl > "$a"; then
-    return 2
-  fi
-  if ! ddl_fetch local | normalize_ddl > "$b"; then
-    return 2
-  fi
-  if diff "$a" "$b" > "$OUT_DIR/ddl.diff"; then
-    echo SAMA
-  else
-    echo BEDA
-  fi
-  return 0
 }
 
 # ---- state skenario
@@ -316,9 +354,9 @@ compose_service_cid() { # $1=nama service compose
   docker ps -a --filter "label=com.docker.compose.project=$(compose_project)" --filter "label=com.docker.compose.service=$1" -q 2>/dev/null | head -1
 }
 
-local_mysql_running() {
+local_oracle_running() {
   local cid st
-  cid=$(compose_service_cid local-mysql)
+  cid=$(compose_service_cid local-oracle)
   [ -n "$cid" ] || return 1
   st=$(docker inspect -f '{{.State.Status}}' "$cid" 2>/dev/null)
   [ "$st" = running ]

@@ -18,8 +18,6 @@ cd "$(dirname "$0")/../.." || exit 2
 # shellcheck source=lib.sh
 . .e2e/staging/lib.sh
 
-COMPOSE_FILE=.e2e/staging/docker-compose.e2e.yml
-
 usage() {
   echo "pemakaian: apps.sh build | up-db | start publisher|consumer | stop publisher|consumer|all | status | logs | resync --id <id> | resync --harbor --since <waktu> | net-off publisher | net-on publisher | restarts | down | config" >&2
   exit 2
@@ -73,15 +71,21 @@ compose_env() {
     DSS_JNDI_EXTRA_FILE=$empty_jndi
     DSS_JNDI_EXTRA_IN_CONTAINER=""
   fi
-  DSS_DEV_DB_URL="jdbc:mysql://$(docker_host "$DEV_DB_HOST"):$DEV_DB_PORT/$DEV_DB_NAME"
-  DSS_JMS_PROVIDER_URL=$(docker_jms_url "$JMS_JNDI_PROVIDER_URL")
+  DSS_DEV_DB_URL="jdbc:oracle:thin:@//$(docker_host "$DEV_DB_HOST"):$DEV_DB_PORT/$DEV_DB_SERVICE"
+  DSS_DEV_DB_SCHEMA=$(dev_schema)
+  DSS_JMS_SERVER_URL=$(docker_jms_url "${JMS_SERVER_URL:-}")
+  DSS_JMS_PROVIDER_URL=$(docker_jms_url "${JMS_JNDI_PROVIDER_URL:-}")
   DSS_ERROR_QUEUE=$(error_queue)
+  JMS_CONNECTION_FACTORY_CLASS=${JMS_CONNECTION_FACTORY_CLASS:-}
+  JMS_JNDI_INITIAL_CONTEXT_FACTORY=${JMS_JNDI_INITIAL_CONTEXT_FACTORY:-}
+  JMS_JNDI_CONNECTION_FACTORY=${JMS_JNDI_CONNECTION_FACTORY:-}
   JMS_USERNAME=${JMS_USERNAME:-}
   JMS_PASSWORD=${JMS_PASSWORD:-}
   export DSS_PROJECT DSS_PUB_JAR DSS_CON_JAR DSS_EMS_LIB DSS_JNDI_EXTRA_FILE DSS_JNDI_EXTRA_IN_CONTAINER \
-    DSS_DEV_DB_URL DSS_JMS_PROVIDER_URL DSS_ERROR_QUEUE \
-    DEV_DB_USER DEV_DB_PASSWORD LOCAL_DB_NAME LOCAL_DB_USER LOCAL_DB_PASSWORD LOCAL_DB_PORT \
-    E2E_BRANCH_ID E2E_HARBOR_ID JMS_JNDI_INITIAL_CONTEXT_FACTORY JMS_JNDI_CONNECTION_FACTORY \
+    DSS_DEV_DB_URL DSS_DEV_DB_SCHEMA DSS_JMS_SERVER_URL DSS_JMS_PROVIDER_URL DSS_ERROR_QUEUE \
+    DEV_DB_USER DEV_DB_PASSWORD LOCAL_DB_SERVICE LOCAL_DB_USER LOCAL_DB_PASSWORD LOCAL_DB_ADMIN_PASSWORD LOCAL_DB_PORT \
+    E2E_BRANCH_ID E2E_HARBOR_ID JMS_CONNECTION_FACTORY_CLASS \
+    JMS_JNDI_INITIAL_CONTEXT_FACTORY JMS_JNDI_CONNECTION_FACTORY \
     JMS_USERNAME JMS_PASSWORD
 }
 
@@ -130,22 +134,22 @@ cmd_build() {
 cmd_up_db() {
   local i cid st
   compose_env || exit 1
-  dc up -d local-mysql || exit 1
+  dc up -d local-oracle || exit 1
   i=0
-  while [ "$i" -lt 75 ]; do
-    cid=$(dc ps -a -q local-mysql 2>/dev/null | head -1)
+  while [ "$i" -lt 150 ]; do
+    cid=$(dc ps -a -q local-oracle 2>/dev/null | head -1)
     if [ -n "$cid" ]; then
       st=$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$cid" 2>/dev/null)
       if [ "$st" = healthy ]; then
-        echo "OK: local-mysql healthy (project $DSS_PROJECT)"
+        echo "OK: local-oracle healthy (project $DSS_PROJECT)"
         return 0
       fi
     fi
     sleep 2
     i=$((i + 1))
   done
-  echo "GALAT: local-mysql belum healthy setelah 150 detik. 30 baris terakhir log:" >&2
-  dc logs --no-color --no-log-prefix --tail 30 local-mysql >&2
+  echo "GALAT: local-oracle belum healthy setelah 300 detik. 30 baris terakhir log:" >&2
+  dc logs --no-color --no-log-prefix --tail 30 local-oracle >&2
   return 1
 }
 

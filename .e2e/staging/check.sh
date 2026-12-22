@@ -1,6 +1,6 @@
 #!/bin/bash
-# check.sh [--save] [S1 … S10 G1 G2] — menilai kondisi akhir dari DB dan log. Tidak mengubah DB atau aplikasi.
-# Tanpa argumen menilai semua. Satu baris per skenario: "<ID> LULUS <bukti>" atau "<ID> GAGAL <alasan>" (12 baris: S1–S10, G1, G2).
+# check.sh [--save] [S1 … S11 G1 G2 G3] — menilai kondisi akhir dari DB Oracle dan log. Tidak mengubah DB atau aplikasi.
+# Tanpa argumen menilai semua. Satu baris per skenario: "<ID> LULUS <bukti>" atau "<ID> GAGAL <alasan>" (14 baris: S1–S11, G1–G3).
 # Bila out/state.env belum ada: semua baris "GAGAL (belum dijalankan)". Baris terakhir: GAGAL=<n>.
 # Exit 0 bila n=0, 1 bila tidak. --save menyalin output ke out/check-final.txt.
 set -u
@@ -79,8 +79,8 @@ c_s2() {
   o=$(ob_status "$S2_EVENT_ID" "$TEST_ID"); i=$(ib_status "$S2_EVENT_ID")
   [ "$o" = PUBLISHED ] || { echo "GAGAL outbox $S2_EVENT_ID berstatus '${o:-tidak ada}'"; return; }
   [ "$i" = SUCCESS ] || { echo "GAGAL inbox event $S2_EVENT_ID berstatus '${i:-tidak ada}', bukan SUCCESS"; return; }
-  ss=$(lq "SELECT DATE_FORMAT(source_updated_at,'%Y-%m-%d %H:%i:%s') FROM integration_sync_state WHERE aggregate_id='$TEST_ID'")
-  du=$(dq "SELECT DATE_FORMAT(updated_at,'%Y-%m-%d %H:%i:%s') FROM dock_ship WHERE id='$TEST_ID'")
+  ss=$(lq "SELECT TO_CHAR(source_updated_at,'YYYY-MM-DD HH24:MI:SS') FROM integration_sync_state WHERE aggregate_id='$TEST_ID'")
+  du=$(dq "SELECT TO_CHAR(updated_at,'YYYY-MM-DD HH24:MI:SS') FROM dock_ship WHERE id='$TEST_ID'")
   [ -n "$ss" ] && [ "$ss" = "$du" ] || { echo "GAGAL sync_state.source_updated_at='${ss:-kosong}' beda dari updated_at dev='${du:-kosong}'"; return; }
   if cs=$(cs_equal "$TEST_ID"); then
     echo "LULUS event $S2_EVENT_ID SUCCESS, checksum sama ($cs), source_updated_at=$ss"
@@ -92,7 +92,7 @@ c_s2() {
 c_s3() {
   local rep n i cs
   [ -n "${S3_RESET_AT:-}" ] || { echo "$NOT_RUN"; return; }
-  rep=$(dq "SELECT published_at >= '$S3_RESET_AT' AND status='PUBLISHED' FROM integration_outbox WHERE event_id='$S1_EVENT_ID'")
+  rep=$(dq "SELECT CASE WHEN published_at >= TIMESTAMP '$S3_RESET_AT' AND status='PUBLISHED' THEN 1 ELSE 0 END FROM integration_outbox WHERE event_id='$S1_EVENT_ID'")
   [ "$rep" = 1 ] || { echo "GAGAL event S1 tidak terbukti dikirim ulang setelah $S3_RESET_AT"; return; }
   n=$(lq "SELECT COUNT(*) FROM integration_inbox WHERE event_id='$S1_EVENT_ID'")
   [ "$n" = 1 ] || { echo "GAGAL baris inbox untuk event S1 = '${n:-?}', seharusnya 1"; return; }
@@ -140,9 +140,9 @@ c_s6() {
   [ -n "${S6_EVENT_ID:-}" ] || { echo "$NOT_RUN"; return; }
   i=$(ib_status "$S6_EVENT_ID")
   [ "$i" = SUCCESS ] || { echo "GAGAL inbox event S6 berstatus '${i:-tidak ada}', seharusnya SUCCESS"; return; }
-  sig="SELECT CONCAT_WS('|', IFNULL(id_pkk,'<NULL>'), IFNULL(manifest_document_url,'<NULL>')) FROM dock_ship WHERE id='$TEST_ID'"
+  sig="SELECT NVL(id_pkk,'<NULL>') || '|' || NVL(manifest_document_url,'<NULL>') FROM dock_ship WHERE id='$TEST_ID'"
   a=$(dq "$sig"); b=$(lq "$sig")
-  idpkk=$(dq "SELECT id_pkk IS NOT NULL FROM dock_ship WHERE id='$TEST_ID'")
+  idpkk=$(dq "SELECT CASE WHEN id_pkk IS NOT NULL THEN 1 ELSE 0 END FROM dock_ship WHERE id='$TEST_ID'")
   [ "$idpkk" = 1 ] || { echo "GAGAL id_pkk dev NULL; skenario tidak membuktikan perlindungan kolom"; return; }
   if [ -n "$a" ] && [ "$a" = "$b" ]; then
     echo "LULUS event SUCCESS; id_pkk dan manifest_document_url lokal sama dengan dev"
@@ -216,11 +216,11 @@ c_s9() {
 c_s10() {
   local nul n o ev i cs
   [ -n "${S10_ID:-}" ] && [ -n "${S10_EVENT_ID:-}" ] || { echo "$NOT_RUN"; return; }
-  nul=$(dq "SELECT updated_at IS NULL FROM dock_ship WHERE id='$S10_ID'")
+  nul=$(dq "SELECT CASE WHEN updated_at IS NULL THEN 1 ELSE 0 END FROM dock_ship WHERE id='$S10_ID'")
   [ "$nul" = 1 ] || { echo "GAGAL baris dev $S10_ID tidak lagi updated_at NULL (nilai '${nul:-baris tidak ada}'); skenario tidak menguji jalur dock_ship_created"; return; }
   n=$(dq "SELECT COUNT(*) FROM integration_outbox WHERE aggregate_id='$S10_ID'")
   [ "$n" = 1 ] || { echo "GAGAL event outbox untuk $S10_ID = '${n:-?}', seharusnya tepat 1"; return; }
-  ev=$(dq "SELECT event_id FROM integration_outbox WHERE aggregate_id='$S10_ID'")
+  ev=$(dq "SELECT event_id FROM integration_outbox WHERE aggregate_id='$S10_ID' FETCH FIRST 1 ROWS ONLY")
   o=$(ob_status "$ev" "$S10_ID")
   [ "$o" = PUBLISHED ] || { echo "GAGAL outbox event S10 $ev berstatus '${o:-tidak ada}', bukan PUBLISHED"; return; }
   i=$(ib_status "$ev")
@@ -271,11 +271,11 @@ c_g2() {
   [ "$tertinggal" = 0 ] || { echo "GAGAL ada ${tertinggal:-?} outbox ke queue pelabuhan uji berstatus PENDING/RETRY/PROCESSING"; return; }
   failed=$(dq "SELECT COUNT(*) FROM integration_outbox WHERE destination_queue='$tq' AND status='FAILED'")
   [ "$failed" = 0 ] || { echo "GAGAL ada ${failed:-?} outbox ke queue pelabuhan uji berstatus FAILED"; return; }
-  db_has_table dev integration_poll_error
+  db_has_table dev INTEGRATION_POLL_ERROR
   case $? in
     0) ;;
-    1) echo "GAGAL tabel integration_poll_error tidak ada: V5 belum diterapkan"; return ;;
-    *) echo "GAGAL tidak dapat memeriksa tabel integration_poll_error di DB dev"; return ;;
+    1) echo "GAGAL tabel INTEGRATION_POLL_ERROR tidak ada: migrasi V3 belum diterapkan"; return ;;
+    *) echo "GAGAL tidak dapat memeriksa tabel INTEGRATION_POLL_ERROR di DB dev"; return ;;
   esac
   inlist=""
   if [ -f "$OUT_DIR/test-ids.txt" ]; then
@@ -355,21 +355,21 @@ main() {
     rc=$(container_restart_count local-consumer)
     echo "MODE docker project=$(compose_project) restart_publisher=$rp restart_consumer=$rc"
     echo "PROBE-DBLOKAL HASIL=${PROBE_DBLOKAL_HASIL:-BELUM} log_gagal_db=${PROBE_DBLOKAL_LOG_GAGAL:-0} event=${PROBE_EVENT_ID:-belum}"
-    echo "INFO outbox per destination_queue dan status untuk queue selain pelabuhan uji (bahan K3; tidak dihitung):"
-    rows=$(dq "SELECT destination_queue, status, COUNT(*) FROM integration_outbox WHERE destination_queue<>'$(test_queue)' GROUP BY destination_queue, status ORDER BY 1, 2" | tr '\t' ' ')
+    echo "INFO outbox per destination_queue dan status untuk queue selain pelabuhan uji (tidak dihitung):"
+    rows=$(dq "SELECT destination_queue || ' ' || status || ' ' || COUNT(*) FROM integration_outbox WHERE destination_queue<>'$(test_queue)' GROUP BY destination_queue, status ORDER BY 1")
     if [ -n "$rows" ]; then
       printf '%s\n' "$rows" | sed 's/^/INFO   /'
     else
       echo "INFO   (tidak ada)"
     fi
     echo "INFO outbox FAILED per destination_queue (tidak dihitung di sini; G2 memeriksa queue pelabuhan uji):"
-    rows=$(dq "SELECT destination_queue, COUNT(*) FROM integration_outbox WHERE status='FAILED' GROUP BY 1 ORDER BY 1" | tr '\t' ' ')
+    rows=$(dq "SELECT destination_queue || ' ' || COUNT(*) FROM integration_outbox WHERE status='FAILED' GROUP BY destination_queue ORDER BY 1")
     if [ -n "$rows" ]; then
       printf '%s\n' "$rows" | sed 's/^/INFO   /'
     else
       echo "INFO   (tidak ada)"
     fi
-    if db_has_table dev integration_poll_error; then
+    if db_has_table dev INTEGRATION_POLL_ERROR; then
       echo "INFO integration_poll_error (semua id): $(dq "SELECT COUNT(*) FROM integration_poll_error") baris"
     else
       echo "INFO integration_poll_error: tabel belum ada"
