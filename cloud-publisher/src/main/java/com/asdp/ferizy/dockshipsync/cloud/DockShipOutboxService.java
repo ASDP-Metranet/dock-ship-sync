@@ -12,7 +12,10 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class DockShipOutboxService {
-    private static final String INSERT_OUTBOX = "INSERT INTO integration_outbox(event_id,aggregate_id,branch_id,harbor_id,destination_queue,payload,status,created_at,next_attempt_at) VALUES(?,?,?,?,?,?, 'PENDING',NOW(),NOW())";
+    private static final String NOW_WIB = "CAST(SYSTIMESTAMP AT TIME ZONE 'Asia/Jakarta' AS TIMESTAMP(0))";
+    private static final String INSERT_OUTBOX =
+            "INSERT INTO integration_outbox(event_id,aggregate_id,branch_id,harbor_id,destination_queue,payload,status,created_at,next_attempt_at) "
+                    + "VALUES(?,?,?,?,?,?,'PENDING'," + NOW_WIB + "," + NOW_WIB + ")";
 
     /** Event yang sudah dipetakan dan diserialisasi, siap ditulis ke outbox oleh {@link #enqueuePrepared}. */
     public record PreparedEvent(String eventId, String dockShipId, DockShipPayload data, String payloadJson) {}

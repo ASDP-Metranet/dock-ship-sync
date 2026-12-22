@@ -43,7 +43,7 @@ public class DockShipResyncService {
         }
 
         int total = 0;
-        String lastId = "";
+        String lastId = null;
         while (true) {
             String cursor = lastId;
             List<String> ids = tx.execute(status -> {
@@ -66,14 +66,26 @@ public class DockShipResyncService {
     }
 
     private List<String> fetchBatch(ResyncRequest request, String lastId) {
+        if (lastId == null) {
+            if (request.updatedSince() == null) {
+                return jdbc.queryForList(
+                        "SELECT id FROM dock_ship WHERE branch_id = ? AND harbor_id = ? ORDER BY id FETCH FIRST ? ROWS ONLY",
+                        String.class,
+                        request.branchId(), request.harborId(), batchSize);
+            }
+            return jdbc.queryForList(
+                    "SELECT id FROM dock_ship WHERE branch_id = ? AND harbor_id = ? AND updated_at >= ? ORDER BY id FETCH FIRST ? ROWS ONLY",
+                    String.class,
+                    request.branchId(), request.harborId(), Timestamp.valueOf(request.updatedSince()), batchSize);
+        }
         if (request.updatedSince() == null) {
             return jdbc.queryForList(
-                    "SELECT id FROM dock_ship WHERE branch_id = ? AND harbor_id = ? AND id > ? ORDER BY id LIMIT ?",
+                    "SELECT id FROM dock_ship WHERE branch_id = ? AND harbor_id = ? AND id > ? ORDER BY id FETCH FIRST ? ROWS ONLY",
                     String.class,
                     request.branchId(), request.harborId(), lastId, batchSize);
         }
         return jdbc.queryForList(
-                "SELECT id FROM dock_ship WHERE branch_id = ? AND harbor_id = ? AND id > ? AND updated_at >= ? ORDER BY id LIMIT ?",
+                "SELECT id FROM dock_ship WHERE branch_id = ? AND harbor_id = ? AND id > ? AND updated_at >= ? ORDER BY id FETCH FIRST ? ROWS ONLY",
                 String.class,
                 request.branchId(), request.harborId(), lastId, Timestamp.valueOf(request.updatedSince()), batchSize);
     }

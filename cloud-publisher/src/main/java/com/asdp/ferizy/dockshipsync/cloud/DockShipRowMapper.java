@@ -9,8 +9,8 @@ import java.time.LocalDateTime;
 import org.springframework.jdbc.core.RowMapper;
 
 /**
- * Konversi tipe dibuat toleran terhadap perilaku MySQL Connector/J: TINYINT(1)/BIT(1) dikembalikan
- * sebagai Boolean (tinyInt1isBit=true secara default) dan INT UNSIGNED sebagai Long.
+ * Konversi tipe dibuat toleran terhadap hasil driver Oracle JDBC: kolom NUMBER dikembalikan sebagai BigDecimal
+ * (termasuk NUMBER(1) untuk flag boolean dan NUMBER(3)/NUMBER(10) untuk kolom integer).
  */
 public class DockShipRowMapper implements RowMapper<DockShipPayload> {
     @Override

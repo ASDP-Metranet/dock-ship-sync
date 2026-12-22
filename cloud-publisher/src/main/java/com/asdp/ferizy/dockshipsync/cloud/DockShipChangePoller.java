@@ -7,6 +7,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
@@ -23,17 +24,18 @@ import org.springframework.transaction.support.TransactionTemplate;
 public class DockShipChangePoller {
     public static final String POLLER_NAME = "dock_ship";
     public static final String CREATED_POLLER_NAME = "dock_ship_created";
+    private static final String NOW_WIB = "CAST(SYSTIMESTAMP AT TIME ZONE 'Asia/Jakarta' AS TIMESTAMP(0))";
 
     private static final String SELECT_BY_UPDATED_AT =
             "SELECT id, updated_at AS changed_at, branch_id, harbor_id FROM dock_ship "
-                    + "WHERE updated_at <= DATE_SUB(NOW(), INTERVAL ? SECOND) "
+                    + "WHERE updated_at <= " + NOW_WIB + " - NUMTODSINTERVAL(?, 'SECOND') "
                     + "  AND (updated_at > ? OR (updated_at = ? AND id > ?)) "
-                    + "ORDER BY updated_at, id LIMIT ?";
+                    + "ORDER BY updated_at, id FETCH FIRST ? ROWS ONLY";
     private static final String SELECT_BY_CREATED_AT =
             "SELECT id, created_at AS changed_at, branch_id, harbor_id FROM dock_ship "
-                    + "WHERE updated_at IS NULL AND created_at <= DATE_SUB(NOW(), INTERVAL ? SECOND) "
+                    + "WHERE updated_at IS NULL AND created_at <= " + NOW_WIB + " - NUMTODSINTERVAL(?, 'SECOND') "
                     + "  AND (created_at > ? OR (created_at = ? AND id > ?)) "
-                    + "ORDER BY created_at, id LIMIT ?";
+                    + "ORDER BY created_at, id FETCH FIRST ? ROWS ONLY";
 
     private static final Logger log = LoggerFactory.getLogger(DockShipChangePoller.class);
 
@@ -74,11 +76,15 @@ public class DockShipChangePoller {
     }
 
     private int pollStream(String pollerName, String selectSql) {
-        // Inisialisasi checkpoint di luar transaksi poll agar INSERT IGNORE tidak bentrok kunci dengan FOR UPDATE.
-        jdbc.update(
-                "INSERT IGNORE INTO integration_poll_checkpoint(poller_name,last_updated_at,last_id,updated_at) "
-                        + "VALUES(?, DATE_SUB(NOW(), INTERVAL ? SECOND), '', NOW())",
-                pollerName, lagSeconds);
+        // Inisialisasi checkpoint di luar transaksi poll agar INSERT tidak bentrok kunci dengan FOR UPDATE.
+        try {
+            jdbc.update(
+                    "INSERT INTO integration_poll_checkpoint(poller_name,last_updated_at,last_id,updated_at) "
+                            + "VALUES(?, " + NOW_WIB + " - NUMTODSINTERVAL(?, 'SECOND'), ' ', " + NOW_WIB + ")",
+                    pollerName, lagSeconds);
+        } catch (DuplicateKeyException ignored) {
+            // Checkpoint sudah ada.
+        }
 
         Integer count = tx.execute(status -> {
             Checkpoint cp = jdbc.queryForObject(
@@ -119,8 +125,8 @@ public class DockShipChangePoller {
 
             ChangedRow last = rows.get(rows.size() - 1);
             jdbc.update(
-                    "UPDATE integration_poll_checkpoint SET last_updated_at = ?, last_id = ?, updated_at = NOW() "
-                            + "WHERE poller_name = ?",
+                    "UPDATE integration_poll_checkpoint SET last_updated_at = ?, last_id = ?, updated_at = " + NOW_WIB
+                            + " WHERE poller_name = ?",
                     last.changedAt(), last.id(), pollerName);
 
             return enqueued;
@@ -136,7 +142,7 @@ public class DockShipChangePoller {
         String message = e.getMessage() == null ? e.getClass().getName() : e.getMessage();
         jdbc.update(
                 "INSERT INTO integration_poll_error(poller_name,dock_ship_id,source_changed_at,error_message,created_at) "
-                        + "VALUES(?,?,?,?,NOW())",
+                        + "VALUES(?,?,?,?," + NOW_WIB + ")",
                 pollerName, row.id(), row.changedAt(), message.substring(0, Math.min(1000, message.length())));
     }
 

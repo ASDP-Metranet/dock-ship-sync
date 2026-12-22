@@ -4,6 +4,7 @@ import com.asdp.ferizy.dockshipsync.contract.DockShipEvent;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jms.core.JmsTemplate;
 import org.springframework.stereotype.Component;
@@ -18,6 +19,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class RejectedEventHandler {
     private static final Logger log = LoggerFactory.getLogger(RejectedEventHandler.class);
     private static final String UNKNOWN_AGGREGATE = "UNKNOWN";
+    private static final String NOW_WIB = "CAST(SYSTIMESTAMP AT TIME ZONE 'Asia/Jakarta' AS TIMESTAMP(0))";
 
     private final JdbcTemplate jdbc;
     private final JmsTemplate jms;
@@ -39,8 +41,13 @@ public class RejectedEventHandler {
         log.error("Event dock_ship ditolak: event_id={}, dock_ship_id={}, reason={}", eventId, aggregateId, shortReason);
 
         if (eventId != null && eventId.length() <= 36) {
-            jdbc.update("INSERT IGNORE INTO integration_inbox(event_id,aggregate_id,status,processed_at,error_message) VALUES(?,?,'REJECTED',NOW(),?)",
-                    eventId, abbreviate(aggregateId, 100), shortReason);
+            try {
+                jdbc.update("INSERT INTO integration_inbox(event_id,aggregate_id,status,processed_at,error_message) VALUES(?,?,'REJECTED',"
+                        + NOW_WIB + ",?)",
+                        eventId, abbreviate(aggregateId, 100), shortReason);
+            } catch (DuplicateKeyException ignored) {
+                // Event yang sama sudah pernah dicatat di inbox.
+            }
         }
         if (!errorQueue.isBlank()) {
             jms.convertAndSend(errorQueue, rawPayload, msg -> {

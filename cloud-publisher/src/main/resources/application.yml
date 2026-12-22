@@ -3,6 +3,8 @@ spring:
     url: ${SPRING_DATASOURCE_URL}
     username: ${SPRING_DATASOURCE_USERNAME}
     password: ${SPRING_DATASOURCE_PASSWORD}
+    hikari:
+      connection-init-sql: ALTER SESSION SET NLS_SORT=BINARY NLS_COMP=BINARY
   jackson:
     property-naming-strategy: SNAKE_CASE
 jms:
