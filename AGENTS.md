@@ -1,6 +1,6 @@
 # AGENTS.md — aturan tetap proyek dock-ship-sync
 
-Versi aturan: **DSS-R2** (2026-12-22)
+Versi aturan: **DSS-R3** (2026-12-22)
 
 Berlaku untuk semua eksekutor (Claude Code, Antigravity/Gemini, dan lainnya).
 Bila sebuah task bertentangan dengan file ini, file ini yang menang, kecuali task menulis
@@ -79,7 +79,8 @@ Output gate: <isi summary.md, utuh>
 | Baris `dock_ship` yang isinya tidak bisa dipetakan dicatat di `integration_poll_error` lalu dilewati | satu baris rusak menghentikan poller | 2026-12-22 | PLAN-2 K2 |
 | DB dev ASDP = MariaDB 10.4.24; skema test `dock_ship` = DDL dev; test cloud-publisher di `mariadb:10.4`, local-consumer di `mysql:8.0`, semua dengan `TZ=Asia/Jakarta` | skema test "perkiraan", MySQL 8 untuk cloud | 2026-12-22 | PLAN-2 K6 |
 | Baris uji e2e: salinan baris pelabuhan `1011/348` yang dipindah ke pelabuhan uji `001/123` | salinan baris milik pelabuhan uji sendiri | 2026-12-22 | PLAN-2 K7 |
-| "DB dev" = Core_ticketing dev ASDP, peran cloud di e2e; "DB lokal" = MySQL di Mac Akbar, peran server pelabuhan | — | 2026-12-21 | PLAN-1 |
+| "DB dev" = Core_ticketing dev ASDP, peran cloud di e2e; "DB lokal" = container `local-mysql` (docker compose), peran server pelabuhan | "DB lokal" = MySQL di Mac Akbar | 2026-12-22 | PLAN-2 K11 |
+| E2E menjalankan `cloud-publisher` dan `local-consumer` sebagai container lewat `.e2e/staging/docker-compose.e2e.yml` (project `dss-e2e`), dikendalikan `apps.sh` | menjalankan JVM langsung di Mac (`nohup java`) untuk e2e | 2026-12-22 | PLAN-2 K11 |
 | Broker e2e = TIBCO EMS staging ASDP; Artemis hanya untuk test otomatis dan `.e2e/up.sh` | Artemis sebagai broker e2e staging | 2026-12-21 | PLAN-1 |
 | `dock_ship.id` selalu `String` (`VARCHAR(100)`) | dipetakan ke angka | awal | |
 | Kolom fisik `tootlip` (ejaan sesuai DDL) | `tooltip` | awal | |
@@ -103,7 +104,7 @@ Output gate: <isi summary.md, utuh>
 | lint / format | tidak ada di proyek ini `<?>` |
 | tes unit + integrasi (butuh Docker) | `mvn -B clean verify` — 68 test per 2026-12-20 (shared-contract 7, cloud-publisher 36, local-consumer 25); bertambah di PLAN-2. Tes penerimaan: `*AcceptanceTest` di paket `acceptance` |
 | e2e lokal tanpa TIBCO | `sh .e2e/up.sh` lalu `sh .e2e/down.sh` `<?>` (belum dijalankan ulang di macOS sejak dibuat portabel) |
-| e2e DB dev + EMS staging | `.e2e/staging/` (dibuat di TASK-1-a); latihan lokal: `.e2e/staging/rehearsal.sh` (`up`, `run`, `down`) |
+| e2e DB dev + EMS staging | `.e2e/staging/apps.sh` + `docker-compose.e2e.yml` (container), `scenario.sh`, `check.sh`; latihan lokal: `.e2e/staging/rehearsal.sh` (`up`, `run`, `down`) |
 | build JAR | `mvn -B -DskipTests package` → `*/target/*-0.1.0-SNAPSHOT.jar` |
 
 ## 5. Konvensi kode

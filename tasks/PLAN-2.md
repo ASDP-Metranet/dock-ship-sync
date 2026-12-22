@@ -19,7 +19,8 @@ flowchart LR
   C --> D[TASK-2-d\nJMS cache, batas retry,\npenjaga zona waktu]
   D --> E[TASK-2-e\nharness e2e: V5, TZ, S10]
   T1a[TASK-1-a selesai\n+ di-commit] --> E
-  E --> T1b[TASK-1-b\ne2e DB dev + EMS staging]
+  E --> F[TASK-2-f\nharness mode Docker\nS11, G3, probe]
+  F --> T1b[TASK-1-b\ne2e DB dev + EMS staging]
 ```
 
 ## 2. Keputusan
@@ -33,9 +34,12 @@ flowchart LR
 | K5 | Kedua aplikasi menolak start bila zona waktu JVM (`TimeZone.getDefault().getID()`) tidak sama dengan `sync.expected-time-zone` (env `SYNC_EXPECTED_TIME_ZONE`, default `Asia/Jakarta`); pesan error memuat frasa `zona waktu`. Semua perintah jalan di docs dan skrip memakai `-Duser.timezone=Asia/Jakarta`. Surefire di POM induk memakai `-Duser.timezone=Asia/Jakarta`. | Zona waktu JVM bebas | `created_at`/`dock_time` bertipe TIMESTAMP; DB dev memakai WIB |
 | K6 | Skema test `dock_ship` di kedua modul diganti DDL dev (§4) dengan `CREATE TABLE IF NOT EXISTS`. Test cloud-publisher memakai `mariadb:10.4` (lewat `MySQLContainer` dengan `DockerImageName.parse("mariadb:10.4").asCompatibleSubstituteFor("mysql")`); test local-consumer tetap `mysql:8.0`. Semua container DB test memakai env `TZ=Asia/Jakarta`. Bila `asCompatibleSubstituteFor` tidak berjalan, boleh menambah dependency **test-scope** `org.testcontainers:mariadb` (versi dari BOM yang sudah ada) dan dicatat di Deviasi; dependency lain tidak. | `test-dock-ship-schema.sql` perkiraan, MySQL 8 untuk cloud | DB dev = MariaDB 10.4.24 dengan tipe kolom yang jauh berbeda |
 | K7 | Baris uji e2e boleh disalin dari pelabuhan lain yang punya data (`1011/348`) lalu dipindah ke pelabuhan uji `001/123` (keputusan Akbar 2026-12-22). | PLAN-1 K6 "salinan baris nyata milik pelabuhan uji" | Pelabuhan `001/123` tidak punya baris di DB dev, sementara queue EMS-nya sudah ada |
-| K8 | E2E menambah skenario **S10**: baris uji baru dengan `updated_at` NULL tersinkron lewat jalur `dock_ship_created`. Harness memeriksa 12 hal (S1–S10, G1, G2). Migrasi dev memuat V5. | 11 pemeriksaan di PLAN-1 | Membuktikan K1 di lingkungan nyata |
+| K8 | E2E menambah skenario **S10**: baris uji baru dengan `updated_at` NULL tersinkron lewat jalur `dock_ship_created`. Migrasi dev memuat V5. Jumlah pemeriksaan akhir ditetapkan K12. | 11 pemeriksaan di PLAN-1 | Membuktikan K1 di lingkungan nyata |
 | K9 | Semua task PLAN-2 dikerjakan Claude Code (keputusan Akbar 2026-12-22). Verifikasi silang tiap task oleh Antigravity di sesi baru dengan `tasks/_VERIFIKASI.md`. Eksekutor tidak commit; Akbar commit setelah verifikasi, author `Akbar <akbar.tahir89@gmail.com>`, tanpa `Co-Authored-By`. | — | — |
 | K10 | Kontrak event (`shared-contract`) tidak berubah. | — | Publisher dan consumer harus tetap kompatibel |
+| K11 | E2E menjalankan aplikasi sebagai container lewat `.e2e/staging/docker-compose.e2e.yml` (project `dss-e2e`): `cloud-publisher` dan `local-consumer` memakai image `eclipse-temurin:17-jre`, JAR hasil build di-mount read-only, JAR TIBCO dari `EMS_LIB_DIR` di-mount ke `/app/lib`, entrypoint `java -Duser.timezone=Asia/Jakarta -Dloader.path=/app/lib -cp /app/app.jar org.springframework.boot.loader.launch.PropertiesLauncher`, env `TZ=Asia/Jakarta`, `restart: unless-stopped`. DB lokal = container `local-mysql` (`mysql:8.0`, `TZ=Asia/Jakarta`, port `127.0.0.1:${LOCAL_DB_PORT}`, volume bernama). Semua nilai (termasuk rahasia) diekspor `apps.sh` dari `staging.env` sebagai variabel lingkungan sebelum memanggil `docker compose`; file compose hanya berisi `${...}`. Tanpa Dockerfile dan tanpa push image. Mode menjalankan JVM langsung di Mac (`nohup java`) dihapus. | PLAN-1 K1 (DB lokal = MySQL di Mac), `apps.sh` mode JVM langsung | Keputusan Akbar 2026-12-22: bentuk mendekati deploy, dan skenario gangguan bisa diuji tanpa menyentuh infrastruktur ASDP |
+| K12 | Skenario tambahan berkat container: **S11** publisher putus jaringan lalu pulih (`docker network disconnect/connect`; selama putus tidak ada event baru, setelah pulih perubahan tersinkron tanpa restart), dan **G3** tidak ada restart container `cloud-publisher`/`local-consumer` selama uji. Total pemeriksaan: S1–S11, G1, G2, G3 = **14**. **Probe DB lokal mati** (`local-mysql` dihentikan saat event datang) dijalankan dan dilaporkan sebagai INFO, tidak dihitung lulus/gagal, lalu baris uji dipulihkan dengan resync per ID. | 12 pemeriksaan (K8) | Probe kemungkinan besar memperlihatkan pesan habis jatah redelivery saat DB lokal mati; temuannya menjadi bahan task perbaikan, bukan penghalang e2e |
+| K13 | TASK-2-f dikerjakan Gemini (Antigravity), diverifikasi Claude Code di sesi baru. Gemini juga memverifikasi task yang dikerjakan Claude Code (TASK-1-a, TASK-2-a s.d. 2-e). Tidak ada yang memverifikasi pekerjaannya sendiri. | K9 untuk TASK-2-f | Keputusan Akbar 2026-12-22 |
 
 ## 3. Di luar lingkup
 
@@ -116,9 +120,10 @@ CREATE TABLE integration_poll_error (
 | TASK-2-b | Tes penerimaan MERAH + migrasi V5 | Claude Code | a | 18 test, 13 gagal dengan assertion, 0 error |
 | TASK-2-c | Implementasi K1 + K2 | Claude Code | b | kelas penerimaan poller hijau, suite lama hijau |
 | TASK-2-d | Implementasi K3 + K4 + K5 + docs | Claude Code | c | 18 test penerimaan hijau, `mvn clean verify` hijau |
-| TASK-2-e | Harness e2e: V5, `-Duser.timezone`, S10 | Claude Code | d, TASK-1-a di-commit | `check.sh` merah `GAGAL=12` |
-| TASK-2-*-v | Verifikasi silang tiap task | Antigravity, sesi baru | masing-masing | gate ulang + review diff |
-| TASK-1-b | E2E DB dev + EMS staging | Claude Code | e | 12 pemeriksaan LULUS |
+| TASK-2-e | Harness e2e: V5, `-Duser.timezone`, S10 (mode JVM langsung) | Claude Code | d, TASK-1-a di-commit | `check.sh` merah `GAGAL=12`; latihan 12 LULUS (selesai, commit `076b8bc`) |
+| TASK-2-f | Harness mode Docker (K11), S11, G3, probe DB lokal (K12) | **Gemini (Antigravity)** | e | `check.sh` merah `GAGAL=14`; latihan 14 LULUS dalam container |
+| TASK-2-*-v | Verifikasi silang tiap task | Antigravity (untuk task Claude Code) / Claude Code (untuk TASK-2-f), sesi baru | masing-masing | gate ulang + review diff |
+| TASK-1-b | E2E DB dev + EMS staging, aplikasi dalam container | Claude Code | e | 14 pemeriksaan LULUS + hasil probe |
 
 TASK-1-a (preflight) tetap dilanjutkan begitu JAR TIBCO tersedia; tidak bergantung pada PLAN-2.
 
@@ -133,3 +138,7 @@ TASK-1-a (preflight) tetap dilanjutkan begitu JAR TIBCO tersedia; tidak bergantu
   bisa memaksa perubahan data uji. Assertion tidak boleh dilemahkan; perubahan nilai yang diharapkan hanya karena tipe kolom, dan dicatat satu per satu.
 - **Zona waktu container.** Image MariaDB/MySQL default UTC; tanpa `TZ=Asia/Jakarta` nilai TIMESTAMP bergeser 7 jam di test.
 - **Penjaga zona waktu (K5)** membuat aplikasi yang dijalankan tanpa `-Duser.timezone=Asia/Jakarta` gagal start. Ini disengaja; docs dan skrip harus konsisten.
+- **VPN dan Docker (K11).** Container harus bisa menjangkau DB dev dan EMS staging (10.1.x.x) lewat VPN di Mac; sebagian klien VPN tidak
+  meneruskan lalu lintas container. Preflight memeriksanya dari dalam container sebelum apa pun dijalankan.
+- **Probe DB lokal mati (K12).** Listener memakai session transaksional; bila DB lokal mati, pesan di-rollback dan dikirim ulang terus
+  sampai batas redelivery broker, lalu bisa pindah ke antrean undelivered. Bila probe membuktikan pesan hilang, perbaikannya task baru.
