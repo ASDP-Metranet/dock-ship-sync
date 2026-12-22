@@ -15,24 +15,27 @@ import org.springframework.stereotype.Component;
 public class OutboxPublisher {
     private static final Logger log = LoggerFactory.getLogger(OutboxPublisher.class);
 
-    record Message(String eventId, String destination, String payload) {}
+    record Message(String eventId, String destination, String payload, int retryCount) {}
 
     private final JdbcTemplate jdbc;
     private final JmsTemplate jms;
     private final int processingTimeoutSeconds;
+    private final int maxRetries;
 
     OutboxPublisher(JdbcTemplate jdbc, JmsTemplate jms,
-                    @Value("${sync.processing-timeout-seconds:300}") int processingTimeoutSeconds) {
+                    @Value("${sync.processing-timeout-seconds:300}") int processingTimeoutSeconds,
+                    @Value("${sync.max-retries:20}") int maxRetries) {
         this.jdbc = jdbc;
         this.jms = jms;
         this.processingTimeoutSeconds = processingTimeoutSeconds;
+        this.maxRetries = maxRetries;
     }
 
     @Scheduled(fixedDelayString = "${sync.publisher-delay-ms:1000}")
     public void publishBatch() {
         List<Message> rows = jdbc.query(
-                "SELECT event_id,destination_queue,payload FROM integration_outbox WHERE status IN ('PENDING','RETRY') AND next_attempt_at<=NOW() ORDER BY created_at LIMIT 100",
-                (r, n) -> new Message(r.getString(1), r.getString(2), r.getString(3)));
+                "SELECT event_id,destination_queue,payload,retry_count FROM integration_outbox WHERE status IN ('PENDING','RETRY') AND next_attempt_at<=NOW() ORDER BY created_at LIMIT 100",
+                (r, n) -> new Message(r.getString(1), r.getString(2), r.getString(3), r.getInt(4)));
         for (Message m : rows) {
             int claimed = jdbc.update(
                     "UPDATE integration_outbox SET status='PROCESSING',processing_started_at=NOW() WHERE event_id=? AND status IN ('PENDING','RETRY')",
@@ -46,6 +49,14 @@ public class OutboxPublisher {
                 jdbc.update("UPDATE integration_outbox SET status='PUBLISHED',published_at=NOW(),processing_started_at=NULL,last_error=NULL WHERE event_id=?",
                         m.eventId());
             } catch (Exception e) {
+                int attempts = m.retryCount() + 1;
+                if (attempts >= maxRetries) {
+                    jdbc.update("UPDATE integration_outbox SET status='FAILED',retry_count=?,processing_started_at=NULL,last_error=? WHERE event_id=?",
+                            attempts, abbreviate(e.getMessage()), m.eventId());
+                    log.error("Event outbox event_id={} mencapai batas retry ({}), status FAILED: {}",
+                            m.eventId(), maxRetries, abbreviate(e.getMessage()));
+                    continue;
+                }
                 jdbc.update("UPDATE integration_outbox SET status='RETRY',retry_count=retry_count+1,processing_started_at=NULL,next_attempt_at=DATE_ADD(NOW(),INTERVAL LEAST(300,POW(2,LEAST(retry_count,8))) SECOND),last_error=? WHERE event_id=?",
                         abbreviate(e.getMessage()), m.eventId());
             }

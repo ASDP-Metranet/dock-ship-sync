@@ -14,7 +14,7 @@ if [ "$which_app" = "publisher" ]; then
   export SPRING_DATASOURCE_URL="jdbc:mysql://host.docker.internal:3307/Core_ticketing"
   export PUBLISHER_DELAY_MS=1000
   cd /workspace/cloud-publisher
-  exec mvn -o -B spring-boot:run -Dspring-boot.run.useTestClasspath=true
+  exec mvn -o -B spring-boot:run -Dspring-boot.run.useTestClasspath=true -Dspring-boot.run.jvmArguments=-Duser.timezone=Asia/Jakarta
 else
   export SPRING_DATASOURCE_URL="jdbc:mysql://host.docker.internal:3308/Core_ticketing"
   export SITE_BRANCH_ID=1
@@ -22,5 +22,5 @@ else
   export DOCK_SHIP_ERROR_QUEUE="FERIZY.DOCK_SHIP.ERROR.BRANCH.001.HARBOR.010"
   export DOCK_SHIP_LISTENER_CONCURRENCY=4-4
   cd /workspace/local-consumer
-  exec mvn -o -B spring-boot:run -Dspring-boot.run.useTestClasspath=true
+  exec mvn -o -B spring-boot:run -Dspring-boot.run.useTestClasspath=true -Dspring-boot.run.jvmArguments=-Duser.timezone=Asia/Jakarta
 fi

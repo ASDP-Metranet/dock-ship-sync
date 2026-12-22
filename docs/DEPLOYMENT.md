@@ -29,7 +29,7 @@ Consumer melakukan pemeriksaan ulang `branch_id` dan `harbor_id` di dalam payloa
 3. Jalankan migrasi `integration_inbox` dan `integration_sync_state` (V1, V2) pada setiap database lokal.
 4. Konfigurasikan JNDI connection factory dan kredensial database melalui environment variable.
 5. Deploy `local-consumer` pada masing-masing server lokal.
-6. Deploy `cloud-publisher` dengan folder `lib/` berisi JAR client TIBCO EMS versi Jakarta menggunakan `PropertiesLauncher` (`java -Dloader.path=lib/ -cp cloud-publisher-0.1.0-SNAPSHOT.jar org.springframework.boot.loader.launch.PropertiesLauncher`).
+6. Deploy `cloud-publisher` dengan folder `lib/` berisi JAR client TIBCO EMS versi Jakarta menggunakan `PropertiesLauncher` (`java -Duser.timezone=Asia/Jakarta -Dloader.path=lib/ -cp cloud-publisher-0.1.0-SNAPSHOT.jar org.springframework.boot.loader.launch.PropertiesLauncher`).
 7. Jalankan resync untuk pelabuhan baru setelah consumer-nya aktif agar data historis `dock_ship` terkirim ke DB lokal.
 8. Uji satu ID `dock_ship` dan cocokkan seluruh kolom di cloud serta lokal.
 
@@ -46,6 +46,19 @@ Consumer melakukan pemeriksaan ulang `branch_id` dan `harbor_id` di dalam payloa
 
 - Pantau kedua baris `integration_poll_checkpoint` (`poller_name` = `dock_ship` dan `dock_ship_created`): bila `last_updated_at` salah satunya tertinggal jauh dari `NOW()`, periksa apakah poller macet atau mati. Pada jalur `dock_ship_created`, kolom itu berisi `created_at`.
 - Pantau `integration_poll_error` dengan `SELECT * FROM integration_poll_error ORDER BY created_at DESC`. Setiap baris adalah `dock_ship` yang isinya tidak bisa dipetakan dan dilewati poller. Perbaiki datanya, lalu resync id tersebut.
+- Pantau baris outbox yang gagal permanen (status `FAILED`, batas `PUBLISHER_MAX_RETRIES`):
+
+  ```sql
+  SELECT event_id,destination_queue,retry_count,last_error FROM integration_outbox WHERE status='FAILED';
+  ```
+
+  Setelah penyebabnya diperbaiki (misalnya queue belum dibuat), kirim ulang satu event dengan:
+
+  ```sql
+  UPDATE integration_outbox SET status='RETRY', retry_count=0, next_attempt_at=NOW() WHERE event_id=?;
+  ```
+- Jalankan kedua aplikasi dengan `-Duser.timezone=Asia/Jakarta`. Tanpa itu aplikasi menolak start dengan pesan yang memuat "zona waktu".
+- DB dev ASDP adalah MariaDB 10.4. Test `cloud-publisher` berjalan di MariaDB 10.4, test `local-consumer` di MySQL 8.0.
 - Gunakan perintah resync (`--sync.resync.enabled=true`) sebagai pemulihan bila ada perubahan yang terlewat oleh poller atau setelah DB lokal di-restore.
 - Pantau jumlah outbox dengan status `PENDING`, `RETRY`, dan `PROCESSING`. Baris `PROCESSING` yang melewati `PUBLISHER_PROCESSING_TIMEOUT_SECONDS` (default 300) otomatis dikembalikan ke `RETRY`.
 - Pantau baris `integration_inbox` berstatus `REJECTED` (kolom `error_message`).

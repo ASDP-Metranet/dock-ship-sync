@@ -12,6 +12,8 @@ sync:
   # Opsional. Kosong = event yang ditolak hanya dicatat di integration_inbox dan log.
   error-queue: ${DOCK_SHIP_ERROR_QUEUE:}
   listener-concurrency: ${DOCK_SHIP_LISTENER_CONCURRENCY:1-4}
+  # Aplikasi gagal start bila zona waktu JVM berbeda dari nilai ini (jalankan dengan -Duser.timezone=Asia/Jakarta).
+  expected-time-zone: ${SYNC_EXPECTED_TIME_ZONE:Asia/Jakarta}
 jms:
   username: ${JMS_USERNAME:}
   password: ${JMS_PASSWORD:}

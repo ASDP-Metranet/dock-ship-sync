@@ -17,6 +17,10 @@ sync:
   publisher-delay-ms: ${PUBLISHER_DELAY_MS:1000}
   processing-timeout-seconds: ${PUBLISHER_PROCESSING_TIMEOUT_SECONDS:300}
   stuck-check-delay-ms: ${PUBLISHER_STUCK_CHECK_DELAY_MS:60000}
+  # Kiriman gagal yang mencapai batas ini berstatus FAILED dan tidak dikirim ulang otomatis.
+  max-retries: ${PUBLISHER_MAX_RETRIES:20}
+  # Aplikasi gagal start bila zona waktu JVM berbeda dari nilai ini (jalankan dengan -Duser.timezone=Asia/Jakarta).
+  expected-time-zone: ${SYNC_EXPECTED_TIME_ZONE:Asia/Jakarta}
   scheduling:
     enabled: ${SYNC_SCHEDULING_ENABLED:true}
   poller:

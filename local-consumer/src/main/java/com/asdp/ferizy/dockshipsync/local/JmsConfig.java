@@ -5,10 +5,13 @@ import com.asdp.ferizy.dockshipsync.contract.JndiEnvironment;
 import jakarta.jms.ConnectionFactory;
 import javax.naming.Context;
 import javax.naming.InitialContext;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Primary;
 import org.springframework.jms.config.DefaultJmsListenerContainerFactory;
+import org.springframework.jms.connection.CachingConnectionFactory;
 import org.springframework.jms.connection.UserCredentialsConnectionFactoryAdapter;
 import org.springframework.jms.core.JmsTemplate;
 
@@ -19,7 +22,9 @@ public class JmsConfig {
         return DockShipQueueName.from(site.branchId(), site.harborId());
     }
 
+    /** ConnectionFactory tanpa cache untuk listener: redelivery dan transaksi session tidak boleh berubah perilakunya. */
     @Bean
+    @Primary
     ConnectionFactory connectionFactory(@Value("${jms.jndi.initial-context-factory}") String factory,
                                         @Value("${jms.jndi.provider-url}") String url,
                                         @Value("${jms.jndi.connection-factory}") String name,
@@ -62,9 +67,18 @@ public class JmsConfig {
         return f;
     }
 
+    /** Hanya untuk JmsTemplate error queue: menjaga satu koneksi tetap terbuka alih-alih membuka koneksi per pengiriman. */
+    @Bean
+    CachingConnectionFactory errorQueueConnectionFactory(ConnectionFactory connectionFactory) {
+        CachingConnectionFactory cached = new CachingConnectionFactory(connectionFactory);
+        // Template ini hanya mengirim. Consumer yang di-cache akan tetap terbuka dan menahan pesan di buffer-nya.
+        cached.setCacheConsumers(false);
+        return cached;
+    }
+
     /** Dipakai untuk meneruskan event yang ditolak ke error queue. */
     @Bean
-    JmsTemplate jmsTemplate(ConnectionFactory cf) {
+    JmsTemplate jmsTemplate(@Qualifier("errorQueueConnectionFactory") ConnectionFactory cf) {
         JmsTemplate template = new JmsTemplate(cf);
         template.setDeliveryPersistent(true);
         return template;

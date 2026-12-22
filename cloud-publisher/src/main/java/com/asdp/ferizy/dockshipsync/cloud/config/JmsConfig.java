@@ -8,6 +8,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.jms.connection.CachingConnectionFactory;
 import org.springframework.jms.connection.UserCredentialsConnectionFactoryAdapter;
 import org.springframework.jms.core.JmsTemplate;
 
@@ -23,7 +24,12 @@ public class JmsConfig {
             @Value("${jms.password:}") String password,
             @Value("${jms.jndi.extra-properties-file:}") String extraPropertiesFile) throws Exception {
         var env = JndiEnvironment.build(factory, providerUrl, username, password, extraPropertiesFile);
-        return lookupConnectionFactory(new InitialContext(env), connectionFactoryName, username, password);
+        ConnectionFactory target = lookupConnectionFactory(new InitialContext(env), connectionFactoryName, username, password);
+        // JmsTemplate membuka koneksi baru untuk setiap pengiriman; cache menjaga satu koneksi dan session tetap terbuka.
+        CachingConnectionFactory cached = new CachingConnectionFactory(target);
+        // JmsTemplate publisher hanya mengirim. Consumer yang di-cache akan tetap terbuka dan menahan pesan di buffer-nya.
+        cached.setCacheConsumers(false);
+        return cached;
     }
 
     static ConnectionFactory lookupConnectionFactory(

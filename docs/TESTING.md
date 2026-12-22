@@ -19,7 +19,7 @@ Testing dibagi dua tahap:
    ```powershell
    docker run --rm -v //var/run/docker.sock:/var/run/docker.sock -e TESTCONTAINERS_HOST_OVERRIDE=host.docker.internal -v "${PWD}:/workspace" -v "$env:USERPROFILE\.m2\repository:/root/.m2/repository" -w /workspace maven:3.9.9-eclipse-temurin-17 mvn -B clean verify
    ```
-3. Tunggu ±3 menit. Hasil yang diharapkan: `BUILD SUCCESS` dan 68 test lulus:
+3. Tunggu ±3 menit. Hasil yang diharapkan: `BUILD SUCCESS` dan 88 test lulus:
 
    | Test | Modul | Jumlah | Yang dibuktikan |
    |---|---|---:|---|
@@ -33,16 +33,25 @@ Testing dibagi dua tahap:
    | `ResyncModeContextTest` | cloud-publisher | 1 | mode resync tidak memuat JMS, publisher, dan scheduler |
    | `JmsCredentialsIntegrationTest` | cloud-publisher | 1 | publish ke broker yang mewajibkan user/password |
    | `JmsConfigTest` | cloud-publisher | 2 | `InitialContext` selalu ditutup |
+   | `DevSchemaPayloadIntegrationTest` | cloud-publisher | 1 | nilai kolom DDL dev (`date`, `timestamp`, `double`, `zerofill`) utuh di payload outbox |
+   | `CreatedRowPollerAcceptanceTest` | cloud-publisher | 7 | jalur `dock_ship_created` untuk baris `updated_at` NULL |
+   | `PoisonRowAcceptanceTest` | cloud-publisher | 4 | baris rusak dicatat di `integration_poll_error` dan dilewati; kegagalan infrastruktur me-rollback batch |
+   | `PublisherConnectionAcceptanceTest` | cloud-publisher | 1 | `JmsTemplate` publisher memakai `CachingConnectionFactory` |
+   | `OutboxRetryLimitAcceptanceTest` | cloud-publisher | 3 | batas `sync.max-retries`; baris `FAILED` tidak dikirim ulang |
+   | `CloudTimeZoneGuardAcceptanceTest` | cloud-publisher | 1 | cloud-publisher menolak start bila zona waktu JVM salah |
    | `DockShipEventValidatorTest` | local-consumer | 5 | envelope wajib, panjang id, schema, pelabuhan |
    | `EventOrderingTest` | local-consumer | 7 | aturan urutan `source_updated_at` + `occurred_at` |
    | `LocalConsumerIntegrationTest` | local-consumer | 9 | apply, duplikat, urutan, kolom terlindungi, reject, JSON rusak, paralel |
    | `JmsConfigTest` | local-consumer | 4 | pembungkus kredensial; `InitialContext` selalu ditutup |
+   | `DevSchemaApplyIntegrationTest` | local-consumer | 1 | nilai kolom DDL dev utuh setelah ditulis consumer |
+   | `ErrorQueueTemplateAcceptanceTest` | local-consumer | 1 | `JmsTemplate` error queue di-cache, listener tidak |
+   | `LocalTimeZoneGuardAcceptanceTest` | local-consumer | 1 | local-consumer menolak start bila zona waktu JVM salah |
    | `DockShipQueueNameTest` | shared-contract | 2 | nama queue dari `branch_id` + `harbor_id` |
    | `JndiEnvironmentTest` | shared-contract | 5 | kredensial dan file properti JNDI tambahan (TLS) |
 
 4. Bila gagal, laporan detail ada di `*/target/surefire-reports/`.
 
-> Sebelum test, ganti `src/test/resources/test-dock-ship-schema.sql` (di kedua modul) dengan DDL `dock_ship` produksi bila tersedia.
+> `src/test/resources/test-dock-ship-schema.sql` (di kedua modul) berisi DDL `dock_ship` dari DB dev ASDP. Ambil ulang bila DDL di DB dev berubah.
 
 ---
 ## Tahap 1b — End-to-end lokal satu perintah (tanpa TIBCO)
@@ -103,11 +112,11 @@ Hasil yang harus terlihat:
    $env:JMS_JNDI_INITIAL_CONTEXT_FACTORY="com.tibco.tibjms.naming.TibjmsInitialContextFactory"
    $env:JMS_JNDI_PROVIDER_URL="tibjmsnaming://ems-host:7222"
    $env:JMS_JNDI_CONNECTION_FACTORY="QueueConnectionFactory"
-   java "-Dloader.path=lib/" -cp local-consumer-0.1.0-SNAPSHOT.jar org.springframework.boot.loader.launch.PropertiesLauncher
+   java "-Duser.timezone=Asia/Jakarta" "-Dloader.path=lib/" -cp local-consumer-0.1.0-SNAPSHOT.jar org.springframework.boot.loader.launch.PropertiesLauncher
    ```
    Queue utama dibentuk otomatis dari `SITE_BRANCH_ID` + `SITE_HARBOR_ID` (`FERIZY.DOCK_SHIP.BRANCH.001.HARBOR.010`).
    Folder `lib/` berisi JAR client TIBCO EMS versi Jakarta. Sesuaikan dengan standar deployment yang berlaku.
-6. **Jalankan cloud-publisher** dengan `PropertiesLauncher` + `-Dloader.path=lib/` (sama seperti consumer), memakai env datasource cloud dan JNDI yang sama.
+6. **Jalankan cloud-publisher** dengan `PropertiesLauncher`, `-Duser.timezone=Asia/Jakarta`, dan `-Dloader.path=lib/` (sama seperti consumer), memakai env datasource cloud dan JNDI yang sama.
 7. Cek log kedua aplikasi: tidak ada error saat start, listener terhubung ke queue.
 
 ### 2.2 Query bantu

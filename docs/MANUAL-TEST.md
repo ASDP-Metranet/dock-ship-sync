@@ -10,7 +10,7 @@ Dokumen pendamping: [`SETUP.md`](SETUP.md) (tatacara setup), [`TESTING.md`](TEST
 
 | Tahap | Lingkungan | Broker | Durasi | Tujuan |
 |---|---|---|---|---|
-| A | laptop | Testcontainers (Artemis) | ±3 menit | memastikan kode lulus 68 test |
+| A | laptop | Testcontainers (Artemis) | ±3 menit | memastikan kode lulus 88 test |
 | B | laptop | Artemis di Docker | ±3 menit | melihat rantai nyata end-to-end otomatis |
 | C | laptop | Artemis di Docker | ±20 menit | menguji manual skenario satu per satu |
 | D | staging | TIBCO EMS | ±1 jam | penerimaan sebelum produksi |
@@ -77,7 +77,7 @@ docker run --rm -v //var/run/docker.sock:/var/run/docker.sock `
 [INFO] BUILD SUCCESS
 ```
 
-Rincian 68 test:
+Rincian 88 test:
 
 | Test | Modul | Jumlah | Yang dibuktikan |
 |---|---|---:|---|
@@ -91,10 +91,19 @@ Rincian 68 test:
 | `ResyncModeContextTest` | cloud-publisher | 1 | mode resync tidak memuat JMS, publisher, dan scheduler |
 | `JmsCredentialsIntegrationTest` | cloud-publisher | 1 | publish ke broker yang mewajibkan user/password |
 | `JmsConfigTest` | cloud-publisher | 2 | `InitialContext` selalu ditutup |
+| `DevSchemaPayloadIntegrationTest` | cloud-publisher | 1 | nilai kolom DDL dev (`date`, `timestamp`, `double`, `zerofill`) utuh di payload outbox |
+| `CreatedRowPollerAcceptanceTest` | cloud-publisher | 7 | jalur `dock_ship_created` untuk baris `updated_at` NULL |
+| `PoisonRowAcceptanceTest` | cloud-publisher | 4 | baris rusak dicatat di `integration_poll_error` dan dilewati; kegagalan infrastruktur me-rollback batch |
+| `PublisherConnectionAcceptanceTest` | cloud-publisher | 1 | `JmsTemplate` publisher memakai `CachingConnectionFactory` |
+| `OutboxRetryLimitAcceptanceTest` | cloud-publisher | 3 | batas `sync.max-retries`; baris `FAILED` tidak dikirim ulang |
+| `CloudTimeZoneGuardAcceptanceTest` | cloud-publisher | 1 | cloud-publisher menolak start bila zona waktu JVM salah |
 | `DockShipEventValidatorTest` | local-consumer | 5 | envelope wajib, panjang id, schema, pelabuhan |
 | `EventOrderingTest` | local-consumer | 7 | aturan urutan `source_updated_at` + `occurred_at` |
 | `LocalConsumerIntegrationTest` | local-consumer | 9 | apply, duplikat, urutan, kolom terlindungi, reject, JSON rusak, paralel |
 | `JmsConfigTest` | local-consumer | 4 | pembungkus kredensial; `InitialContext` selalu ditutup |
+| `DevSchemaApplyIntegrationTest` | local-consumer | 1 | nilai kolom DDL dev utuh setelah ditulis consumer |
+| `ErrorQueueTemplateAcceptanceTest` | local-consumer | 1 | `JmsTemplate` error queue di-cache, listener tidak |
+| `LocalTimeZoneGuardAcceptanceTest` | local-consumer | 1 | local-consumer menolak start bila zona waktu JVM salah |
 | `DockShipQueueNameTest` | shared-contract | 2 | nama queue dari `branch_id` + `harbor_id` |
 | `JndiEnvironmentTest` | shared-contract | 5 | kredensial dan file properti JNDI tambahan (TLS) |
 
@@ -562,14 +571,14 @@ Nilai `JMS_JNDI_CONNECTION_FACTORY` harus sesuai nama objek yang didaftarkan adm
 Publisher:
 
 ```bash
-java -Dloader.path=lib/ -cp cloud-publisher-0.1.0-SNAPSHOT.jar \
+java -Duser.timezone=Asia/Jakarta -Dloader.path=lib/ -cp cloud-publisher-0.1.0-SNAPSHOT.jar \
   org.springframework.boot.loader.launch.PropertiesLauncher
 ```
 
 Consumer tiap pelabuhan:
 
 ```bash
-java -Dloader.path=lib/ -cp local-consumer-0.1.0-SNAPSHOT.jar \
+java -Duser.timezone=Asia/Jakarta -Dloader.path=lib/ -cp local-consumer-0.1.0-SNAPSHOT.jar \
   org.springframework.boot.loader.launch.PropertiesLauncher
 ```
 
@@ -614,7 +623,7 @@ Broker       : Artemis 2.31.2 / TIBCO EMS ..........
 
 | Tahap / Uji | Hasil | Catatan |
 |---|---|---|
-| A. `mvn clean verify` 68 test | ☐ lulus ☐ gagal | |
+| A. `mvn clean verify` 88 test | ☐ lulus ☐ gagal | |
 | B. `sh .e2e/up.sh` | ☐ lulus ☐ gagal | |
 | C1 data baru | ☐ lulus ☐ gagal | |
 | C2 duplikat | ☐ lulus ☐ gagal | |
@@ -688,6 +697,6 @@ docker exec dss-mysql-local mysql -uroot -ppw -t Core_ticketing -e \
 ## 9. Batasan uji lokal
 
 - Artemis bukan TIBCO EMS. Perilaku redelivery, TLS, dan DLQ produksi **tidak** identik.
-- `test-dock-ship-schema.sql` perkiraan. Tipe kolom memengaruhi `DockShipRowMapper`.
+- `test-dock-ship-schema.sql` berisi DDL dev ASDP (MariaDB 10.4.24, 2026-12-21). Tipe kolom memengaruhi `DockShipRowMapper`; ambil ulang DDL bila DB dev berubah.
 - Tidak ada tabel master cabang di repo; `branch_id` hanya angka.
 - Uji beban 500 baris di laptop mengukur fungsionalitas, bukan kapasitas produksi.

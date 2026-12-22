@@ -30,7 +30,7 @@ Publisher and consumer are separate deployable applications. Every harbor deploy
 - A Jakarta JMS-compatible connection factory supplied through JNDI
 - TIBCO EMS Jakarta client libraries in the deployment environment
 
-The repository intentionally does not commit proprietary TIBCO EMS JAR files. In production, expose the vendor `ConnectionFactory` through JNDI and run both `cloud-publisher` and `local-consumer` with `PropertiesLauncher` pointing `-Dloader.path=lib/` to a directory containing the TIBCO EMS Jakarta client JARs. The application only depends on standard Jakarta JMS APIs.
+The repository intentionally does not commit proprietary TIBCO EMS JAR files. In production, expose the vendor `ConnectionFactory` through JNDI and run both `cloud-publisher` and `local-consumer` with `PropertiesLauncher` pointing `-Dloader.path=lib/` to a directory containing the TIBCO EMS Jakarta client JARs. Always start the JVM with `-Duser.timezone=Asia/Jakarta`: both applications refuse to start when the JVM time zone differs from `sync.expected-time-zone` (`SYNC_EXPECTED_TIME_ZONE`, default `Asia/Jakarta`). The application only depends on standard Jakarta JMS APIs.
 
 ## Build
 
@@ -54,7 +54,7 @@ macOS / Linux:
 docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -e TESTCONTAINERS_HOST_OVERRIDE=host.docker.internal -v "$PWD:/workspace" -v "$HOME/.m2/repository:/root/.m2/repository" -w /workspace maven:3.9.9-eclipse-temurin-17 mvn -B clean verify
 ```
 
-The `dock_ship` DDL used by the tests (`src/test/resources/test-dock-ship-schema.sql`) is an approximation; replace it with the production DDL when available.
+The `dock_ship` DDL used by the tests (`src/test/resources/test-dock-ship-schema.sql`) is the `dock_ship` DDL taken from the ASDP dev database (MariaDB 10.4.24, 2026-12-21). Refresh it when the dev DDL changes.
 
 ## Database migrations
 

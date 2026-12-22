@@ -99,6 +99,8 @@ Aturan yang harus dipatuhi:
 | `PUBLISHER_DELAY_MS` | tidak | `1000` | `sync.publisher-delay-ms` |
 | `PUBLISHER_PROCESSING_TIMEOUT_SECONDS` | tidak | `300` | `sync.processing-timeout-seconds` |
 | `PUBLISHER_STUCK_CHECK_DELAY_MS` | tidak | `60000` | `sync.stuck-check-delay-ms` |
+| `PUBLISHER_MAX_RETRIES` | tidak | `20` | `sync.max-retries` |
+| `SYNC_EXPECTED_TIME_ZONE` | tidak | `Asia/Jakarta` | `sync.expected-time-zone` |
 | `SYNC_SCHEDULING_ENABLED` | tidak | `true` | `sync.scheduling.enabled` |
 | `POLLER_ENABLED` | tidak | `true` | `sync.poller.enabled` |
 | `POLLER_DELAY_MS` | tidak | `5000` | `sync.poller.delay-ms` |
@@ -115,11 +117,16 @@ Aturan yang harus dipatuhi:
 | Queue utama | otomatis | `FERIZY.DOCK_SHIP.BRANCH.%03d.HARBOR.%03d` dari `SITE_BRANCH_ID` dan `SITE_HARBOR_ID` | bean `dockShipQueueName` |
 | `DOCK_SHIP_ERROR_QUEUE` | tidak | kosong | `sync.error-queue` |
 | `DOCK_SHIP_LISTENER_CONCURRENCY` | tidak | `1-4` | `sync.listener-concurrency` |
+| `SYNC_EXPECTED_TIME_ZONE` | tidak | `Asia/Jakarta` | `sync.expected-time-zone` |
 | `SPRING_DATASOURCE_*` | ya | — | sama seperti publisher |
 | `JMS_JNDI_*` | ya | — | sama seperti publisher (termasuk `JMS_JNDI_EXTRA_PROPERTIES_FILE` opsional) |
 | `JMS_USERNAME`, `JMS_PASSWORD` | tidak | kosong | sama seperti publisher |
 
 Tanpa default berarti aplikasi gagal start bila variabel tidak ada. `SITE_*` termasuk kategori ini.
+
+**Zona waktu.** Kedua aplikasi menolak start bila zona waktu JVM tidak sama dengan `SYNC_EXPECTED_TIME_ZONE`. Pesan errornya memuat nilai yang diharapkan dan nilai JVM. Jalankan JVM dengan `-Duser.timezone=Asia/Jakarta`; DB dev ASDP dan DB lokal juga berzona waktu itu. Aplikasi tidak mengubah zona waktu JVM sendiri.
+
+**Batas retry.** Kiriman ke EMS yang gagal diulang dengan jeda bertambah. Setelah `PUBLISHER_MAX_RETRIES` kali gagal, baris outbox berstatus `FAILED`, `last_error` terisi, dan log ERROR memuat `event_id`. Baris `FAILED` tidak dikirim ulang otomatis (lihat `docs/DEPLOYMENT.md`, bagian Operasional).
 
 ### 4.3 Autentikasi & TLS TIBCO EMS
 
@@ -173,7 +180,7 @@ Urutan wajib: V1 lalu V2, karena V2 menambah `processing_started_at` (cloud) dan
 
 ### 5.3 Catatan DDL `dock_ship`
 
-Repo hanya memuat `src/test/resources/test-dock-ship-schema.sql` yang bersifat **perkiraan**. Tipe kolom memengaruhi `DockShipRowMapper` (mis. `TINYINT(1)` vs `BIT(1)`, `INT UNSIGNED`). Sebelum uji serius, ganti dengan DDL produksi di kedua modul agar test mencerminkan kenyataan.
+`src/test/resources/test-dock-ship-schema.sql` di kedua modul berisi DDL `dock_ship` dari DB dev ASDP (MariaDB 10.4.24, diambil 2026-12-21). Tipe kolomnya memengaruhi `DockShipRowMapper` (mis. `TINYINT(1)`, `INT UNSIGNED ZEROFILL`, `DOUBLE`). Bila DDL di DB dev berubah, ambil ulang dan ganti isi kedua file itu.
 
 ---
 
@@ -187,7 +194,7 @@ mvn clean verify
 
 Hasil: `cloud-publisher/target/cloud-publisher-0.1.0-SNAPSHOT.jar`, `local-consumer/target/local-consumer-0.1.0-SNAPSHOT.jar`.
 
-`verify` menjalankan 68 test (cloud-publisher 36, local-consumer 25, shared-contract 7), termasuk integrasi Testcontainers (butuh Docker).
+`verify` menjalankan 88 test (cloud-publisher 53, local-consumer 28, shared-contract 7), termasuk integrasi Testcontainers (butuh Docker). Test cloud-publisher berjalan di MariaDB 10.4 (versi DB dev ASDP), test local-consumer di MySQL 8.0, dan semua container berzona waktu `Asia/Jakarta`.
 
 Hanya build tanpa test:
 
@@ -228,7 +235,7 @@ docker run --rm -v //var/run/docker.sock:/var/run/docker.sock \
 4. Jalankan dengan `PropertiesLauncher` agar `lib/` masuk classpath (sama seperti `local-consumer`):
 
 ```bash
-java -Dloader.path=lib/ -cp cloud-publisher-0.1.0-SNAPSHOT.jar \
+java -Duser.timezone=Asia/Jakarta -Dloader.path=lib/ -cp cloud-publisher-0.1.0-SNAPSHOT.jar \
   org.springframework.boot.loader.launch.PropertiesLauncher
 ```
 
@@ -253,7 +260,7 @@ DOCK_SHIP_ERROR_QUEUE=FERIZY.DOCK_SHIP.ERROR.BRANCH.001.HARBOR.010
 4. Jalankan dengan `PropertiesLauncher` agar `lib/` masuk classpath:
 
 ```bash
-java -Dloader.path=lib/ -cp local-consumer-0.1.0-SNAPSHOT.jar \
+java -Duser.timezone=Asia/Jakarta -Dloader.path=lib/ -cp local-consumer-0.1.0-SNAPSHOT.jar \
   org.springframework.boot.loader.launch.PropertiesLauncher
 ```
 
@@ -313,12 +320,12 @@ Server lokal **tidak boleh** query database cloud.
 Gunakan JAR `cloud-publisher` dalam mode CLI (`--sync.resync.enabled=true`, scheduler otomatis nonaktif) untuk initial load pelabuhan baru atau pemulihan data yang terlewat:
 
 ```bash
-java -Dloader.path=lib/ -cp cloud-publisher-0.1.0-SNAPSHOT.jar org.springframework.boot.loader.launch.PropertiesLauncher \
+java -Duser.timezone=Asia/Jakarta -Dloader.path=lib/ -cp cloud-publisher-0.1.0-SNAPSHOT.jar org.springframework.boot.loader.launch.PropertiesLauncher \
   --sync.resync.enabled=true --sync.resync.branch-id=1 --sync.resync.harbor-id=10 [--sync.resync.updated-since=2026-01-01T00:00:00]
 # atau satu ID: --sync.resync.enabled=true --sync.resync.dock-ship-id=<id>
 ```
 
-Perintah ini menyisipkan event ke `integration_outbox` lalu keluar dengan exit code `0` bila berhasil atau `1` bila argumen tidak valid / terjadi error. Mode resync tidak membuka koneksi JMS/EMS (`JmsConfig` dan `OutboxPublisher` otomatis nonaktif), sehingga tetap dapat dijalankan meski EMS sedang tidak tersedia (termasuk langsung via `java -jar` tanpa `lib/`). Event yang dibuat akan dikirim ke EMS oleh instance `cloud-publisher` yang sedang berjalan.
+Perintah ini menyisipkan event ke `integration_outbox` lalu keluar dengan exit code `0` bila berhasil atau `1` bila argumen tidak valid / terjadi error. Mode resync tidak membuka koneksi JMS/EMS (`JmsConfig` dan `OutboxPublisher` otomatis nonaktif), sehingga tetap dapat dijalankan meski EMS sedang tidak tersedia (termasuk langsung via `java -Duser.timezone=Asia/Jakarta -jar` tanpa `lib/`). Event yang dibuat akan dikirim ke EMS oleh instance `cloud-publisher` yang sedang berjalan.
 
 ---
 

@@ -54,8 +54,8 @@ say "1/6 bersihkan container uji lama"
 docker rm -f dss-apps dss-mysql-cloud dss-mysql-local dss-artemis >/dev/null 2>&1
 
 say "2/6 nyalakan infrastruktur"
-docker run -d --name dss-mysql-cloud -e MYSQL_ROOT_PASSWORD=pw -e MYSQL_DATABASE=Core_ticketing -p $CLOUD:3306 $MYSQL_IMG >/dev/null
-docker run -d --name dss-mysql-local -e MYSQL_ROOT_PASSWORD=pw -e MYSQL_DATABASE=Core_ticketing -p $LOCAL:3306 $MYSQL_IMG >/dev/null
+docker run -d --name dss-mysql-cloud -e MYSQL_ROOT_PASSWORD=pw -e MYSQL_DATABASE=Core_ticketing -e TZ=Asia/Jakarta -p $CLOUD:3306 $MYSQL_IMG >/dev/null
+docker run -d --name dss-mysql-local -e MYSQL_ROOT_PASSWORD=pw -e MYSQL_DATABASE=Core_ticketing -e TZ=Asia/Jakarta -p $LOCAL:3306 $MYSQL_IMG >/dev/null
 docker run -d --name dss-artemis -e ANONYMOUS_LOGIN=true -p $EMS:61616 $EMS_IMG >/dev/null
 wait_mysql dss-mysql-cloud || exit 1
 wait_mysql dss-mysql-local || exit 1
@@ -67,7 +67,8 @@ apply dss-mysql-cloud \
   cloud-publisher/src/main/resources/db/migration/V1__create_integration_outbox.sql \
   cloud-publisher/src/main/resources/db/migration/V2__add_outbox_processing_started_at.sql \
   cloud-publisher/src/main/resources/db/migration/V3__create_integration_poll_checkpoint.sql \
-  cloud-publisher/src/main/resources/db/migration/V4__add_dock_ship_updated_at_index.sql
+  cloud-publisher/src/main/resources/db/migration/V4__add_dock_ship_updated_at_index.sql \
+  cloud-publisher/src/main/resources/db/migration/V5__create_integration_poll_error.sql
 apply dss-mysql-local \
   local-consumer/src/test/resources/test-dock-ship-schema.sql \
   local-consumer/src/main/resources/db/migration/V1__create_integration_inbox.sql \
