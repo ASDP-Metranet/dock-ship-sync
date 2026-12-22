@@ -1,6 +1,6 @@
 # AGENTS.md — aturan tetap proyek dock-ship-sync
 
-Versi aturan: **DSS-R3** (2026-12-22)
+Versi aturan: **DSS-R4** (2026-12-22)
 
 Berlaku untuk semua eksekutor (Claude Code, Antigravity/Gemini, dan lainnya).
 Bila sebuah task bertentangan dengan file ini, file ini yang menang, kecuali task menulis
@@ -74,6 +74,7 @@ Output gate: <isi summary.md, utuh>
 | Sumber event = poller `(updated_at, id)` di cloud-publisher; `enqueueCurrentState` tetap boleh untuk push instan | trigger DB / CDC | 2026-12-20 | |
 | Initial load / pemulihan = resync CLI (`--sync.resync.enabled=true`) | — | 2026-12-20 | |
 | Menjalankan aplikasi dengan EMS: `java -Duser.timezone=Asia/Jakarta -Dloader.path=<lib> -cp <jar> org.springframework.boot.loader.launch.PropertiesLauncher` | `java -jar` (JAR TIBCO tidak ikut terbaca); JVM tanpa `-Duser.timezone` | 2026-12-22 | PLAN-2 K5 |
+| Koneksi EMS: **mode langsung** (`JMS_CONNECTION_FACTORY_CLASS` + `JMS_SERVER_URL`, factory dibuat lewat reflection) bila keduanya terisi; **mode JNDI** bila keduanya kosong. EMS staging ASDP memakai mode langsung `tcp://10.1.58.105:31000` | JNDI ke EMS staging (factory-nya membawa alamat internal `worker02.ocp-qa.dc2.asdp.id`) | 2026-12-22 | TASK-4 |
 | Poller punya dua jalur: `dock_ship` (`updated_at`, id) dan `dock_ship_created` (`created_at`, id) untuk baris `updated_at IS NULL` | satu jalur `updated_at` saja | 2026-12-22 | PLAN-2 K1 |
 | Status outbox: `PENDING`, `PROCESSING`, `RETRY`, `PUBLISHED`, `FAILED` (batas `sync.max-retries`) | retry tanpa batas; status `DEAD`/`ERROR` | 2026-12-22 | PLAN-2 K4 |
 | Baris `dock_ship` yang isinya tidak bisa dipetakan dicatat di `integration_poll_error` lalu dilewati | satu baris rusak menghentikan poller | 2026-12-22 | PLAN-2 K2 |

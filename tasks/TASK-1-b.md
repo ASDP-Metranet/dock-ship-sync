@@ -1,3 +1,5 @@
+> **DIGANTI oleh `tasks/TASK-4.md` Fase C (2026-12-22). Jangan dieksekusi.**
+
 # TASK-1-b: Eksekusi e2e S1–S11 (DB dev → EMS staging → container lokal), laporan, dan bersih-bersih
 
 Plan induk: PLAN-1 (diperbarui PLAN-2 K5, K7, K8, K11, K12) · Jenis: data (migrasi DB dev bersama) + uji e2e + dokumen · Eksekutor: Claude Code
