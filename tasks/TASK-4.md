@@ -1,5 +1,7 @@
 # TASK-4: Penyelesaian — koneksi langsung ke TIBCO EMS, lalu e2e DB dev + EMS staging
 
+> **Fase B dan C DIBATALKAN (2026-12-22), diganti `tasks/TASK-5.md` Fase C dan D (PLAN-3 K18). Fase A selesai di commit 6caa109.**
+
 Jenis: kode + skrip uji + uji e2e + dokumen · Eksekutor: **Gemini (Antigravity)** · Verifikator: Claude (perencana)
 Menggantikan: TASK-1-b (tidak dieksekusi lagi). Keputusan lengkap ada di §0; tidak ada file plan terpisah.
 

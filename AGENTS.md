@@ -1,6 +1,6 @@
 # AGENTS.md — aturan tetap proyek dock-ship-sync
 
-Versi aturan: **DSS-R4** (2026-12-22)
+Versi aturan: **DSS-R5** (2026-12-22)
 
 Berlaku untuk semua eksekutor (Claude Code, Antigravity/Gemini, dan lainnya).
 Bila sebuah task bertentangan dengan file ini, file ini yang menang, kecuali task menulis
@@ -51,7 +51,7 @@ secara eksplisit: `MENGESAMPINGKAN AGENTS.md §<nomor>` beserta alasannya.
 13. Menampilkan, menyalin, atau menulis nilai rahasia (password DB, password EMS) ke chat, log, laporan,
     atau file yang tidak di-ignore git. Rahasia hanya ada di `.e2e/staging/staging.env` dan file `*.cnf`
     sementara di `.e2e/staging/out/`.
-14. Menulis ke DB dev bersama (Core_ticketing dev ASDP) di luar yang diizinkan task. Baris `dock_ship`
+14. Menulis ke DB dev bersama (Oracle dev ASDP, schema proyek ini) di luar yang diizinkan task. Baris `dock_ship`
     milik orang lain tidak boleh di-UPDATE atau di-DELETE dalam keadaan apa pun.
 
 ## 2. Format laporan
@@ -71,30 +71,32 @@ Output gate: <isi summary.md, utuh>
 | Pakai | Usang, jangan dipakai | Sejak | Catatan |
 |---|---|---|---|
 | Queue utama consumer dibentuk dari `SITE_BRANCH_ID` + `SITE_HARBOR_ID` (`FERIZY.DOCK_SHIP.BRANCH.%03d.HARBOR.%03d`) | env `DOCK_SHIP_QUEUE` | 2026-12 (commit f3d6a05) | `DockShipQueueName.from` |
-| Sumber event = poller `(updated_at, id)` di cloud-publisher; `enqueueCurrentState` tetap boleh untuk push instan | trigger DB / CDC | 2026-12-20 | |
+| Sumber event = poller `(updated_at, id)` di cloud-publisher; `enqueueCurrentState` tetap boleh untuk push instan | trigger DB / CDC sebagai sumber event | 2026-12-20 | Trigger `trg_dock_ship_updated_at` (PLAN-3 K6) hanya mengisi `updated_at`, bukan sumber event |
 | Initial load / pemulihan = resync CLI (`--sync.resync.enabled=true`) | — | 2026-12-20 | |
 | Menjalankan aplikasi dengan EMS: `java -Duser.timezone=Asia/Jakarta -Dloader.path=<lib> -cp <jar> org.springframework.boot.loader.launch.PropertiesLauncher` | `java -jar` (JAR TIBCO tidak ikut terbaca); JVM tanpa `-Duser.timezone` | 2026-12-22 | PLAN-2 K5 |
 | Koneksi EMS: **mode langsung** (`JMS_CONNECTION_FACTORY_CLASS` + `JMS_SERVER_URL`, factory dibuat lewat reflection) bila keduanya terisi; **mode JNDI** bila keduanya kosong. EMS staging ASDP memakai mode langsung `tcp://10.1.58.105:31000` | JNDI ke EMS staging (factory-nya membawa alamat internal `worker02.ocp-qa.dc2.asdp.id`) | 2026-12-22 | TASK-4 |
 | Poller punya dua jalur: `dock_ship` (`updated_at`, id) dan `dock_ship_created` (`created_at`, id) untuk baris `updated_at IS NULL` | satu jalur `updated_at` saja | 2026-12-22 | PLAN-2 K1 |
 | Status outbox: `PENDING`, `PROCESSING`, `RETRY`, `PUBLISHED`, `FAILED` (batas `sync.max-retries`) | retry tanpa batas; status `DEAD`/`ERROR` | 2026-12-22 | PLAN-2 K4 |
 | Baris `dock_ship` yang isinya tidak bisa dipetakan dicatat di `integration_poll_error` lalu dilewati | satu baris rusak menghentikan poller | 2026-12-22 | PLAN-2 K2 |
-| DB dev ASDP = MariaDB 10.4.24; skema test `dock_ship` = DDL dev; test cloud-publisher di `mariadb:10.4`, local-consumer di `mysql:8.0`, semua dengan `TZ=Asia/Jakarta` | skema test "perkiraan", MySQL 8 untuk cloud | 2026-12-22 | PLAN-2 K6 |
-| Baris uji e2e: salinan baris pelabuhan `1011/348` yang dipindah ke pelabuhan uji `001/123` | salinan baris milik pelabuhan uji sendiri | 2026-12-22 | PLAN-2 K7 |
-| "DB dev" = Core_ticketing dev ASDP, peran cloud di e2e; "DB lokal" = container `local-mysql` (docker compose), peran server pelabuhan | "DB lokal" = MySQL di Mac Akbar | 2026-12-22 | PLAN-2 K11 |
+| DB cloud dan lokal = **Oracle Database 23ai**; driver `ojdbc11`; test di `gvenzl/oracle-free:23-slim-faststart` lewat `OracleTestDatabase` (schema per kelas test); DDL `dock_ship` = `docs/ddl/dock_ship-oracle.sql` | MySQL, MariaDB, `mysql-connector-j`, skema test MariaDB 10.4 (PLAN-2 K6) | 2026-12-22 | PLAN-3 K1–K3, K12 |
+| SQL Oracle: statement diakhiri baris `/`; "sekarang" = `CAST(SYSTIMESTAMP AT TIME ZONE 'Asia/Jakarta' AS TIMESTAMP(0))`; `FETCH FIRST ? ROWS ONLY`; `MERGE` untuk upsert; sesi `NLS_SORT=BINARY NLS_COMP=BINARY`; checkpoint awal `last_id = ' '` | `LIMIT`, `INSERT IGNORE`, `ON DUPLICATE KEY`, `NOW()`, `SYSDATE`, `LOCALTIMESTAMP`, `last_id = ''` | 2026-12-22 | PLAN-3 K5, K7–K10 |
+| Trigger `trg_dock_ship_updated_at` hanya di DB cloud; DB lokal tanpa trigger | `ON UPDATE CURRENT_TIMESTAMP` | 2026-12-22 | PLAN-3 K6 |
+| Baris uji e2e dibuat baru dengan nilai PLAN-3 §4.6 (id 23 digit) di pelabuhan uji `001/123` | salinan baris pelabuhan `1011/348` (PLAN-2 K7), `E2E_SOURCE_*`, `source-id.txt` | 2026-12-22 | PLAN-3 K14 |
+| "DB dev" = Oracle 23ai dev ASDP (schema `DEV_DB_SCHEMA`/`DEV_DB_USER`), peran cloud di e2e; "DB lokal" = container `local-oracle` (docker compose), peran server pelabuhan; SQL harness lewat `sqlplus` di container `local-oracle` | `local-mysql`, klien `mysql`, `out/*.cnf`, `DEV_DB_NAME`/`LOCAL_DB_NAME` | 2026-12-22 | PLAN-3 K13 |
 | E2E menjalankan `cloud-publisher` dan `local-consumer` sebagai container lewat `.e2e/staging/docker-compose.e2e.yml` (project `dss-e2e`), dikendalikan `apps.sh` | menjalankan JVM langsung di Mac (`nohup java`) untuk e2e | 2026-12-22 | PLAN-2 K11 |
-| Broker e2e = TIBCO EMS staging ASDP; Artemis hanya untuk test otomatis dan `.e2e/up.sh` | Artemis sebagai broker e2e staging | 2026-12-21 | PLAN-1 |
+| Broker e2e = TIBCO EMS staging ASDP; Artemis hanya untuk test otomatis dan latihan `rehearsal.sh` | Artemis sebagai broker e2e staging; `.e2e/up.sh` (dihapus, PLAN-3 K16) | 2026-12-22 | PLAN-1, PLAN-3 K15–K16 |
 | `dock_ship.id` selalu `String` (`VARCHAR(100)`) | dipetakan ke angka | awal | |
 | Kolom fisik `tootlip` (ejaan sesuai DDL) | `tooltip` | awal | |
 
 ## 4. Peta proyek
 
-- Stack: Java 17, Spring Boot 3.2.1 (spring-jdbc, spring-jms, Jakarta JMS lewat JNDI), Maven 3.9,
-  Testcontainers (MariaDB 10.4 / MySQL 8 + ActiveMQ Artemis sebagai pengganti TIBCO EMS).
-- DB: cloud (DB dev ASDP) = MariaDB 10.4.24; server pelabuhan = MySQL 8. Zona waktu DB dan JVM = Asia/Jakarta.
+- Stack: Java 17, Spring Boot 3.2.1 (spring-jdbc, spring-jms, Jakarta JMS mode langsung atau JNDI), Maven 3.9,
+  Testcontainers (Oracle Free 23ai + ActiveMQ Artemis sebagai pengganti TIBCO EMS).
+- DB: cloud dan server pelabuhan = Oracle Database 23ai (sejak PLAN-3). Zona waktu JVM = Asia/Jakarta; waktu di SQL selalu WIB eksplisit (PLAN-3 K7).
 - Modul: `shared-contract` (event JSON, nama queue, `JndiEnvironment`), `cloud-publisher` (poller, outbox, resync, publish JMS),
   `local-consumer` (listener per pelabuhan, inbox, sync_state, upsert `dock_ship`).
-- Migrasi SQL (dijalankan manual, tanpa Flyway): `cloud-publisher/src/main/resources/db/migration/V1..V4`,
-  `local-consumer/src/main/resources/db/migration/V1..V2`.
+- Migrasi SQL (dijalankan manual dengan sqlplus, tanpa Flyway): `cloud-publisher/src/main/resources/db/migration/V1..V5`,
+  `local-consumer/src/main/resources/db/migration/V1..V2`; DDL `dock_ship` di `docs/ddl/dock_ship-oracle.sql`.
 - Konfigurasi lewat env var `UPPER_SNAKE_CASE` (lihat `docs/SETUP.md` §4, `.env.example`).
 - Data uji: hanya data uji/seed; DB dev mengikuti aturan PLAN-1 K6. Jangan pernah memakai data produksi.
 - Di macOS, set Java 17 di setiap shell: `export JAVA_HOME="$(brew --prefix openjdk@17)"; export PATH="$JAVA_HOME/bin:$PATH"`.
@@ -104,7 +106,7 @@ Output gate: <isi summary.md, utuh>
 | install dependensi | `mvn -B -DskipTests install` |
 | lint / format | tidak ada di proyek ini `<?>` |
 | tes unit + integrasi (butuh Docker) | `mvn -B clean verify` — 68 test per 2026-12-20 (shared-contract 7, cloud-publisher 36, local-consumer 25); bertambah di PLAN-2. Tes penerimaan: `*AcceptanceTest` di paket `acceptance` |
-| e2e lokal tanpa TIBCO | `sh .e2e/up.sh` lalu `sh .e2e/down.sh` `<?>` (belum dijalankan ulang di macOS sejak dibuat portabel) |
+| e2e lokal tanpa TIBCO | `.e2e/staging/rehearsal.sh` (`up`, `run`, `down`); `.e2e/up.sh` dihapus di PLAN-3 |
 | e2e DB dev + EMS staging | `.e2e/staging/apps.sh` + `docker-compose.e2e.yml` (container), `scenario.sh`, `check.sh`; latihan lokal: `.e2e/staging/rehearsal.sh` (`up`, `run`, `down`) |
 | build JAR | `mvn -B -DskipTests package` → `*/target/*-0.1.0-SNAPSHOT.jar` |
 
@@ -112,7 +114,7 @@ Output gate: <isi summary.md, utuh>
 
 - Commit: Conventional Commits (`feat:`, `fix:`, `docs:`, `chore:`, `test:`), lihat juga §1.12.
 - Log, pesan exception, komentar, dan dokumentasi dalam Bahasa Indonesia.
-- Jangan upgrade Spring Boot (tetap 3.2.1) dan jangan menambah dependency runtime.
+- Jangan upgrade Spring Boot (tetap 3.2.1) dan jangan menambah dependency runtime. (PLAN-3 mengganti `mysql-connector-j` dengan `ojdbc11`.)
 - Perubahan skema = file migrasi baru; file `V*` yang sudah ada tidak diubah.
 - JAR proprietary TIBCO tidak pernah di-commit.
 - Line ending file repo: LF (diukur 2026-12-21).
