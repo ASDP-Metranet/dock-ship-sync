@@ -1,0 +1,11 @@
+%%{init: {'themeVariables': {'fontSize': '20px'}}}%%
+stateDiagram-v2
+    [*] --> PENDING: Poller / Resync (enqueuePrepared)
+    PENDING --> PROCESSING: OutboxPublisher klaim (processing_started_at = jam WIB saat ini)
+    PROCESSING --> PUBLISHED: jms.convertAndSend berhasil (published_at = jam WIB saat ini)
+    PROCESSING --> RETRY: Gagal kirim, retry_count + 1 < sync.max-retries (backoff maks. 300 dtk)
+    PROCESSING --> FAILED: Gagal kirim, retry_count + 1 >= sync.max-retries (default 20)
+    PROCESSING --> RETRY: requeueStuck melewati sync.processing-timeout-seconds (default 300 dtk)
+    RETRY --> PROCESSING: next_attempt_at <= jam WIB saat ini diklaim OutboxPublisher
+    PUBLISHED --> [*]
+    FAILED --> [*]

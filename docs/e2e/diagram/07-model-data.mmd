@@ -1,0 +1,66 @@
+%%{init: {'themeVariables': {'fontSize': '20px'}}}%%
+erDiagram
+    DOCK_SHIP_CLOUD {
+        VARCHAR2 id PK
+        NUMBER branch_id
+        NUMBER harbor_id
+        TIMESTAMP created_at
+        TIMESTAMP updated_at
+        VARCHAR2 id_pkk
+        NUMBER approve_manifest
+    }
+    INTEGRATION_OUTBOX {
+        VARCHAR2 event_id PK
+        VARCHAR2 aggregate_id
+        NUMBER branch_id
+        NUMBER harbor_id
+        VARCHAR2 destination_queue
+        CLOB payload
+        VARCHAR2 status
+        NUMBER retry_count
+        TIMESTAMP next_attempt_at
+        TIMESTAMP processing_started_at
+        TIMESTAMP published_at
+    }
+    INTEGRATION_POLL_CHECKPOINT {
+        VARCHAR2 poller_name PK
+        TIMESTAMP last_updated_at
+        VARCHAR2 last_id
+        TIMESTAMP updated_at
+    }
+    INTEGRATION_POLL_ERROR {
+        NUMBER id PK
+        VARCHAR2 poller_name
+        VARCHAR2 dock_ship_id
+        TIMESTAMP source_changed_at
+        VARCHAR2 error_message
+        TIMESTAMP created_at
+    }
+    DOCK_SHIP_LOKAL {
+        VARCHAR2 id PK
+        NUMBER branch_id
+        NUMBER harbor_id
+        TIMESTAMP created_at
+        TIMESTAMP updated_at
+        VARCHAR2 id_pkk
+        NUMBER approve_manifest
+    }
+    INTEGRATION_INBOX {
+        VARCHAR2 event_id PK
+        VARCHAR2 aggregate_id
+        VARCHAR2 status
+        TIMESTAMP processed_at
+        VARCHAR2 error_message
+    }
+    INTEGRATION_SYNC_STATE {
+        VARCHAR2 aggregate_id PK
+        VARCHAR2 last_event_id
+        TIMESTAMP source_updated_at
+        TIMESTAMP occurred_at
+        TIMESTAMP applied_at
+    }
+
+    DOCK_SHIP_CLOUD ||--o{ INTEGRATION_OUTBOX : "dipantau poller/resync"
+    DOCK_SHIP_CLOUD ||--o{ INTEGRATION_POLL_ERROR : "baris rusak"
+    DOCK_SHIP_LOKAL ||--o| INTEGRATION_SYNC_STATE : "versi terakhir"
+    DOCK_SHIP_LOKAL ||--o{ INTEGRATION_INBOX : "riwayat event"

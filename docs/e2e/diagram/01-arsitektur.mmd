@@ -1,0 +1,55 @@
+%%{init: {'themeVariables': {'fontSize': '20px'}}}%%
+flowchart TB
+    subgraph Cloud["Lingkungan Cloud"]
+        direction TB
+        AppTiket["Aplikasi Tiket"]
+        CloudDB[("DB Cloud Oracle 23ai\ndock_ship, integration_outbox\nintegration_poll_checkpoint, integration_poll_error")]
+        subgraph Pub["cloud-publisher"]
+            direction LR
+            Poller["DockShipChangePoller"]
+            OutPub["OutboxPublisher"]
+            Resync["Resync CLI"]
+        end
+        AppTiket -->|INSERT / UPDATE| CloudDB
+        CloudDB --> Poller
+        Poller -->|PENDING| CloudDB
+        Resync -->|PENDING| CloudDB
+        CloudDB --> OutPub
+    end
+
+    subgraph Broker["TIBCO EMS (Queue per Pelabuhan)"]
+        direction LR
+        subgraph QA["Queue Pelabuhan 001/010"]
+            direction TB
+            Q1["FERIZY.DOCK_SHIP\n.BRANCH.001.HARBOR.010"]
+            QE1["FERIZY.DOCK_SHIP.ERROR\n.BRANCH.001.HARBOR.010"]
+        end
+        subgraph QB["Queue Pelabuhan 1011/348"]
+            direction TB
+            Q2["FERIZY.DOCK_SHIP\n.BRANCH.1011.HARBOR.348"]
+            QE2["FERIZY.DOCK_SHIP.ERROR\n.BRANCH.1011.HARBOR.348"]
+        end
+    end
+
+    subgraph Ports["Server Pelabuhan"]
+        direction LR
+        subgraph PortA["Pelabuhan 001/010"]
+            direction TB
+            ConA["local-consumer\nBRANCH=1, HARBOR=10"]
+            LocDBA[("DB Lokal Oracle 23ai\ndock_ship, inbox, sync_state")]
+            ConA -->|MERGE + inbox| LocDBA
+        end
+        subgraph PortB["Pelabuhan 1011/348"]
+            direction TB
+            ConB["local-consumer\nBRANCH=1011, HARBOR=348"]
+            LocDBB[("DB Lokal Oracle 23ai\ndock_ship, inbox, sync_state")]
+            ConB -->|MERGE + inbox| LocDBB
+        end
+    end
+
+    OutPub -->|QueueRouter| Q1
+    OutPub -->|QueueRouter| Q2
+    Q1 --> ConA
+    ConA -.->|REJECTED| QE1
+    Q2 --> ConB
+    ConB -.->|REJECTED| QE2

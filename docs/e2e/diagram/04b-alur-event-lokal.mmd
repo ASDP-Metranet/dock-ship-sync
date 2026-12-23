@@ -1,0 +1,15 @@
+%%{init: {'themeVariables': {'fontSize': '20px'}}}%%
+sequenceDiagram
+    participant EMS as TIBCO EMS
+    participant Con as Listener / Synchronizer
+    participant LDB as DB Lokal
+
+    EMS->>Con: Pesan JSON DockShipEvent
+    Con->>LDB: INSERT / SELECT FOR UPDATE integration_sync_state
+    Con->>LDB: Cek duplikat event_id di integration_inbox
+    Con->>LDB: Bandingkan urutan (source_updated_at, occurred_at)
+    Con->>LDB: MERGE INTO dock_ship (COALESCE kolom manifest)
+    Con->>LDB: UPDATE integration_sync_state
+    Con->>LDB: INSERT integration_inbox (status=SUCCESS)
+    Con->>LDB: Commit transaksi DB lokal
+    Con->>EMS: Acknowledge pesan ke TIBCO EMS
