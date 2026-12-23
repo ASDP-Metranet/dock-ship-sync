@@ -171,11 +171,22 @@ _sqlplus_header() { # $1=dev|local $2=csv|raw|ddl
 _sqlplus_run() { # $1=dev|local $2=csv|raw|ddl; SQL dari stdin
   local target=$1 mode=$2
   _export_compose_defaults
-  {
-    _sqlplus_header "$target" "$mode"
-    cat
-    printf '\nEXIT\n'
-  } | docker compose -p "$(compose_project)" -f .e2e/staging/docker-compose.e2e.yml exec -T local-oracle sqlplus -S -L /nolog
+  if local_oracle_running; then
+    {
+      _sqlplus_header "$target" "$mode"
+      cat
+      printf '\nEXIT\n'
+    } | docker compose -p "$(compose_project)" -f .e2e/staging/docker-compose.e2e.yml exec -T local-oracle sqlplus -S -L /nolog
+  elif [ "$target" = dev ]; then
+    {
+      _sqlplus_header "$target" "$mode"
+      cat
+      printf '\nEXIT\n'
+    } | docker run --rm -i --entrypoint sqlplus --add-host=host.docker.internal:host-gateway gvenzl/oracle-free:23-slim-faststart -S -L /nolog
+  else
+    echo "GALAT: container local-oracle tidak berjalan" >&2
+    return 1
+  fi
 }
 
 sql_db() { # $1=dev|local $2=sql

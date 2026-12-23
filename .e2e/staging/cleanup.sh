@@ -44,22 +44,25 @@ if [ -z "$IN_LIST" ]; then
 fi
 
 count_all() {
-  if ! local_oracle_running; then
-    echo "GALAT: container local-oracle harus berjalan untuk mengakses sqlplus" >&2
-    exit 1
-  fi
   C_DEV_DS=$(sql_dev "SELECT COUNT(*) FROM dock_ship WHERE id IN ($IN_LIST)")
   C_DEV_OB=$(sql_dev "SELECT COUNT(*) FROM integration_outbox WHERE aggregate_id IN ($IN_LIST)")
   C_DEV_PE=$(sql_dev "SELECT COUNT(*) FROM integration_poll_error WHERE dock_ship_id IN ($IN_LIST)")
-  C_LOC_DS=$(sql_local "SELECT COUNT(*) FROM dock_ship WHERE id IN ($IN_LIST)")
-  C_LOC_IB=$(sql_local "SELECT COUNT(*) FROM integration_inbox WHERE aggregate_id IN ($IN_LIST)")
-  C_LOC_SS=$(sql_local "SELECT COUNT(*) FROM integration_sync_state WHERE aggregate_id IN ($IN_LIST)")
   echo "dock_ship (DB dev): ${C_DEV_DS:-?}"
   echo "integration_outbox (DB dev): ${C_DEV_OB:-?}"
   echo "integration_poll_error (DB dev): ${C_DEV_PE:-?}"
-  echo "dock_ship (DB lokal): ${C_LOC_DS:-?}"
-  echo "integration_inbox (DB lokal): ${C_LOC_IB:-?}"
-  echo "integration_sync_state (DB lokal): ${C_LOC_SS:-?}"
+  if [ "$MODE" = verify ] && ! local_oracle_running; then
+    C_LOC_DS=0
+    C_LOC_IB=0
+    C_LOC_SS=0
+    echo "INFO DB lokal (container) sudah tidak ada, dihitung 0"
+  else
+    C_LOC_DS=$(sql_local "SELECT COUNT(*) FROM dock_ship WHERE id IN ($IN_LIST)")
+    C_LOC_IB=$(sql_local "SELECT COUNT(*) FROM integration_inbox WHERE aggregate_id IN ($IN_LIST)")
+    C_LOC_SS=$(sql_local "SELECT COUNT(*) FROM integration_sync_state WHERE aggregate_id IN ($IN_LIST)")
+    echo "dock_ship (DB lokal): ${C_LOC_DS:-?}"
+    echo "integration_inbox (DB lokal): ${C_LOC_IB:-?}"
+    echo "integration_sync_state (DB lokal): ${C_LOC_SS:-?}"
+  fi
   SISA=$(( ${C_DEV_DS:-0} + ${C_DEV_OB:-0} + ${C_DEV_PE:-0} + ${C_LOC_DS:-0} + ${C_LOC_IB:-0} + ${C_LOC_SS:-0} ))
 }
 
