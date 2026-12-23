@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Bandingkan blok SQL terkunci di PLAN dengan file di repo.
 
-Pemakaian: python3 tools/plan_sql_check.py tasks/PLAN-3.md
+Pemakaian: python3 tools/plan_sql_check.py tasks/PLAN-3.md [--expect N]   (N = jumlah blok terkunci, default 8)
 - Blok ```sql pertama di bagian "### 4.1" dibandingkan dengan docs/ddl/dock_ship-oracle.sql.
 - Di bagian "### 4.2" (cloud) dan "### 4.3" (lokal), baris `V<n>__<nama>.sql` diikuti blok ```sql
   dibandingkan dengan file migrasi bernama sama.
@@ -42,6 +42,7 @@ def blocks(text):
 
 
 def main():
+    expect = int(sys.argv[sys.argv.index("--expect") + 1]) if "--expect" in sys.argv else 8
     text = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")
     bad, seen = 0, set()
     for section, name, body in blocks(text):
@@ -62,8 +63,8 @@ def main():
             bad += 1
         else:
             print(f"SAMA {path}")
-    if len(seen) != 8:
-        print(f"GALAT: blok terkunci yang ditemukan {len(seen)}, seharusnya 8")
+    if len(seen) != expect:
+        print(f"GALAT: blok terkunci yang ditemukan {len(seen)}, seharusnya {expect}")
         bad += 1
     print(f"BEDA={bad}")
 

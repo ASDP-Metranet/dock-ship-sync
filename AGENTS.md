@@ -1,6 +1,6 @@
 # AGENTS.md — aturan tetap proyek dock-ship-sync
 
-Versi aturan: **DSS-R5** (2026-12-22)
+Versi aturan: **DSS-R6** (2026-12-23)
 
 Berlaku untuk semua eksekutor (Claude Code, Antigravity/Gemini, dan lainnya).
 Bila sebuah task bertentangan dengan file ini, file ini yang menang, kecuali task menulis
@@ -78,7 +78,7 @@ Output gate: <isi summary.md, utuh>
 | Poller punya dua jalur: `dock_ship` (`updated_at`, id) dan `dock_ship_created` (`created_at`, id) untuk baris `updated_at IS NULL` | satu jalur `updated_at` saja | 2026-12-22 | PLAN-2 K1 |
 | Status outbox: `PENDING`, `PROCESSING`, `RETRY`, `PUBLISHED`, `FAILED` (batas `sync.max-retries`) | retry tanpa batas; status `DEAD`/`ERROR` | 2026-12-22 | PLAN-2 K4 |
 | Baris `dock_ship` yang isinya tidak bisa dipetakan dicatat di `integration_poll_error` lalu dilewati | satu baris rusak menghentikan poller | 2026-12-22 | PLAN-2 K2 |
-| DB cloud dan lokal = **Oracle Database 23ai**; driver `ojdbc11`; test di `gvenzl/oracle-free:23-slim-faststart` lewat `OracleTestDatabase` (schema per kelas test); DDL `dock_ship` = `docs/ddl/dock_ship-oracle.sql` | MySQL, MariaDB, `mysql-connector-j`, skema test MariaDB 10.4 (PLAN-2 K6) | 2026-12-22 | PLAN-3 K1–K3, K12 |
+| DB cloud dan lokal = **Oracle Database 23ai**; driver `ojdbc11`; test di `gvenzl/oracle-free:23-slim-faststart` lewat `OracleTestDatabase` (schema per kelas test); DDL `dock_ship` = `docs/ddl/dock_ship-oracle.sql` dengan `branch_id`/`harbor_id` `NUMBER(10)` | MySQL, MariaDB, `mysql-connector-j`, skema test MariaDB 10.4 (PLAN-2 K6); `branch_id`/`harbor_id` `NUMBER(3)` | 2026-12-23 | PLAN-3 K1–K3, K12; PLAN-4 K1 |
 | SQL Oracle: statement diakhiri baris `/`; "sekarang" = `CAST(SYSTIMESTAMP AT TIME ZONE 'Asia/Jakarta' AS TIMESTAMP(0))`; `FETCH FIRST ? ROWS ONLY`; `MERGE` untuk upsert; sesi `NLS_SORT=BINARY NLS_COMP=BINARY`; checkpoint awal `last_id = ' '` | `LIMIT`, `INSERT IGNORE`, `ON DUPLICATE KEY`, `NOW()`, `SYSDATE`, `LOCALTIMESTAMP`, `last_id = ''` | 2026-12-22 | PLAN-3 K5, K7–K10 |
 | Trigger `trg_dock_ship_updated_at` hanya di DB cloud; DB lokal tanpa trigger | `ON UPDATE CURRENT_TIMESTAMP` | 2026-12-22 | PLAN-3 K6 |
 | Baris uji e2e dibuat baru dengan nilai PLAN-3 §4.6 (id 23 digit) di pelabuhan uji `001/123` | salinan baris pelabuhan `1011/348` (PLAN-2 K7), `E2E_SOURCE_*`, `source-id.txt` | 2026-12-22 | PLAN-3 K14 |

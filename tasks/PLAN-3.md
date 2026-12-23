@@ -56,6 +56,8 @@ pemeriksaan `user_objects.status = 'VALID'` dan `user_errors` kosong, karena `us
 
 ### 4.1 DDL `dock_ship` Oracle (`docs/ddl/dock_ship-oracle.sql`, isi persis)
 
+> **Digantikan PLAN-4 §4.1 (2026-12-23):** `branch_id`/`harbor_id` menjadi `NUMBER(10)`. Blok di bawah hanya catatan histori TASK-5.
+
 ```sql
 -- DDL dock_ship untuk Oracle Database 23ai (PLAN-3 K3), dikonversi dari DDL DB dev lama (berkas dock_ship-dev.sql).
 -- Format PLAN-3 K5: tiap statement diakhiri baris berisi garis miring saja. Dipakai test (spring.sql.init) dan harness (sqlplus).
