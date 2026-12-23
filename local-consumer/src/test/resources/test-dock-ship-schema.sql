@@ -1,9 +1,9 @@
--- DDL dock_ship untuk Oracle Database 23ai (PLAN-3 K3), dikonversi dari DDL DB dev lama (berkas dock_ship-dev.sql).
+-- DDL dock_ship untuk Oracle Database 23ai (PLAN-3 K3, PLAN-4 K1), dikonversi dari DDL DB dev lama (berkas dock_ship-dev.sql).
 -- Format PLAN-3 K5: tiap statement diakhiri baris berisi garis miring saja. Dipakai test (spring.sql.init) dan harness (sqlplus).
 CREATE TABLE IF NOT EXISTS dock_ship (
   id VARCHAR2(100 CHAR) NOT NULL,
-  branch_id NUMBER(3),
-  harbor_id NUMBER(3),
+  branch_id NUMBER(10),
+  harbor_id NUMBER(10),
   route_id NUMBER(20),
   ship_id NUMBER(10),
   dock_id NUMBER(10),

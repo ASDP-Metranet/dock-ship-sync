@@ -24,7 +24,8 @@ public final class OracleTestDatabase {
             + "classpath:db/migration/V2__create_integration_poll_checkpoint.sql,"
             + "classpath:db/migration/V3__create_integration_poll_error.sql,"
             + "classpath:db/migration/V4__add_dock_ship_updated_at_index.sql,"
-            + "classpath:db/migration/V5__create_dock_ship_updated_at_trigger.sql";
+            + "classpath:db/migration/V5__create_dock_ship_updated_at_trigger.sql,"
+            + "classpath:db/migration/V6__widen_dock_ship_branch_harbor.sql";
 
     private static final OracleContainer ORACLE = new OracleContainer(IMAGE)
             .withEnv("TZ", "Asia/Jakarta");
@@ -61,6 +62,8 @@ public final class OracleTestDatabase {
         r.add("spring.datasource.url", s::url);
         r.add("spring.datasource.username", s::user);
         r.add("spring.datasource.password", s::password);
+        r.add("spring.datasource.hikari.maximum-pool-size", () -> "3");
+        r.add("spring.datasource.hikari.minimum-idle", () -> "1");
         r.add("spring.sql.init.mode", () -> "always");
         r.add("spring.sql.init.separator", () -> "/");
         r.add("spring.sql.init.schema-locations", () -> scripts);
