@@ -295,10 +295,23 @@ db_has_updated_trigger() { # $1=dev|local
   _count_gt0 "$1" "SELECT COUNT(*) FROM all_triggers t JOIN all_objects o ON o.owner=t.owner AND o.object_name=t.trigger_name AND o.object_type='TRIGGER' WHERE t.owner='$own' AND t.trigger_name='TRG_DOCK_SHIP_UPDATED_AT' AND t.status='ENABLED' AND o.status='VALID'"
 }
 
+db_has_wide_branch() { # $1=dev|local
+  local own n
+  own=$(_owner_of "$1")
+  if ! n=$(sql_db "$1" "SELECT COUNT(*) FROM all_tab_columns WHERE owner='$own' AND table_name='DOCK_SHIP' AND column_name IN ('BRANCH_ID','HARBOR_ID') AND data_precision=10" 2>/dev/null); then
+    return 2
+  fi
+  n=$(printf '%s' "$n" | tr -d '[:space:]')
+  if [ -n "$n" ] && [ "$n" -eq 2 ] 2>/dev/null; then
+    return 0
+  fi
+  return 1
+}
+
 VO_BELUM=0
 _vo() { # $1=label $2=kode status dari db_has_*
   case "$2" in
-    0) echo "ADA   $1" ;;
+    0) echo "ADA $1" ;;
     1) echo "BELUM $1"; VO_BELUM=$((VO_BELUM + 1)) ;;
     *) echo "GALAT $1 (query gagal)"; VO_BELUM=$((VO_BELUM + 1)) ;;
   esac
@@ -314,10 +327,12 @@ verify_objects() {
     db_has_table dev INTEGRATION_POLL_ERROR;       _vo "tabel INTEGRATION_POLL_ERROR" $?
     db_has_updated_index dev;                      _vo "indeks IDX_DOCK_SHIP_UPDATED_AT_ID" $?
     db_has_updated_trigger dev;                    _vo "trigger TRG_DOCK_SHIP_UPDATED_AT" $?
+    db_has_wide_branch dev;                        _vo "presisi BRANCH_ID/HARBOR_ID = 10" $?
   else
     db_has_table local DOCK_SHIP;                  _vo "tabel DOCK_SHIP" $?
     db_has_table local INTEGRATION_INBOX;          _vo "tabel INTEGRATION_INBOX" $?
     db_has_table local INTEGRATION_SYNC_STATE;     _vo "tabel INTEGRATION_SYNC_STATE" $?
+    db_has_wide_branch local;                      _vo "presisi BRANCH_ID/HARBOR_ID = 10" $?
   fi
   echo "BELUM=$VO_BELUM"
 }

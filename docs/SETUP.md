@@ -162,6 +162,7 @@ Jalankan berurutan lewat `sqlplus` pada schema target:
 4. `cloud-publisher/src/main/resources/db/migration/V3__create_integration_poll_error.sql`
 5. `cloud-publisher/src/main/resources/db/migration/V4__add_dock_ship_updated_at_index.sql` (koordinasikan dengan DBA di produksi)
 6. `cloud-publisher/src/main/resources/db/migration/V5__create_dock_ship_updated_at_trigger.sql` (hanya cloud; perlu persetujuan DBA dan pemilik aplikasi tiket di produksi)
+7. `cloud-publisher/src/main/resources/db/migration/V6__widen_dock_ship_branch_harbor.sql` (memperlebar `branch_id` dan `harbor_id` ke `NUMBER(10)` serta compile ulang trigger)
 
 Contoh menjalankan satu file via `sqlplus` (password lewat stdin, bukan argumen perintah):
 
@@ -181,6 +182,7 @@ Jalankan berurutan lewat `sqlplus`:
 1. `docs/ddl/dock_ship-oracle.sql` (lewati bila tabel `dock_ship` sudah ada)
 2. `local-consumer/src/main/resources/db/migration/V1__create_integration_inbox.sql`
 3. `local-consumer/src/main/resources/db/migration/V2__create_integration_sync_state.sql`
+4. `local-consumer/src/main/resources/db/migration/V3__widen_dock_ship_branch_harbor.sql` (memperlebar `branch_id` dan `harbor_id` ke `NUMBER(10)`)
 
 DB lokal tidak memakai trigger `trg_dock_ship_updated_at` agar kolom `updated_at` lokal selalu sama persis dengan nilai dari cloud.
 
@@ -200,7 +202,7 @@ mvn clean verify
 
 Hasil: `cloud-publisher/target/cloud-publisher-0.1.0-SNAPSHOT.jar` dan `local-consumer/target/local-consumer-0.1.0-SNAPSHOT.jar`.
 
-`verify` menjalankan 107 test (shared-contract 10, cloud-publisher 63, local-consumer 34) terhadap Oracle Free 23ai (`gvenzl/oracle-free:23-slim-faststart`) dan ActiveMQ Artemis lewat Testcontainers.
+`verify` menjalankan 111 test (shared-contract 10, cloud-publisher 65, local-consumer 36) terhadap Oracle Free 23ai (`gvenzl/oracle-free:23-slim-faststart`) dan ActiveMQ Artemis lewat Testcontainers.
 
 Build tanpa test:
 

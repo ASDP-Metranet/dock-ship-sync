@@ -1,8 +1,8 @@
 #!/bin/bash
 # migrate.sh — verifikasi dan penerapan migrasi Oracle (idempoten).
 #   migrate.sh --verify dev|local     cetak tiap objek ADA/BELUM, baris terakhir BELUM=<n> (read-only)
-#   migrate.sh dev                    terapkan docs/ddl/dock_ship-oracle.sql dan cloud V1–V5 ke DB dev
-#   migrate.sh local                  terapkan docs/ddl/dock_ship-oracle.sql dan lokal V1–V2 ke DB lokal
+#   migrate.sh dev                    terapkan docs/ddl/dock_ship-oracle.sql dan cloud V1–V6 ke DB dev
+#   migrate.sh local                  terapkan docs/ddl/dock_ship-oracle.sql dan lokal V1–V3 ke DB lokal
 set -u
 cd "$(dirname "$0")/../.." || exit 2
 # shellcheck source=lib.sh
@@ -48,6 +48,7 @@ if [ "$target" = dev ]; then
   apply_file dev "$MIG_CLOUD/V3__create_integration_poll_error.sql"
   apply_file dev "$MIG_CLOUD/V4__add_dock_ship_updated_at_index.sql"
   apply_file dev "$MIG_CLOUD/V5__create_dock_ship_updated_at_trigger.sql"
+  apply_file dev "$MIG_CLOUD/V6__widen_dock_ship_branch_harbor.sql"
   verify_objects dev
   exit 0
 fi
@@ -56,4 +57,5 @@ fi
 apply_file local "$DDL_ORACLE_FILE"
 apply_file local "$MIG_LOCAL/V1__create_integration_inbox.sql"
 apply_file local "$MIG_LOCAL/V2__create_integration_sync_state.sql"
+apply_file local "$MIG_LOCAL/V3__widen_dock_ship_branch_harbor.sql"
 verify_objects local

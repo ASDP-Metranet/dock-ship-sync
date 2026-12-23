@@ -106,7 +106,7 @@ cmd_up() {
     apache/activemq-artemis:2.31.2 >/dev/null || exit 1
   wait_oracle "$C_DEV" || exit 1
 
-  echo "== muat DDL Oracle dan 5 baris seed pelabuhan 101/348 ke $C_DEV"
+  echo "== muat DDL Oracle dan 5 baris seed pelabuhan 1011/348 ke $C_DEV"
   cloud_sql_in < "$DDL_ORACLE_FILE" || exit 1
   {
     k=1
@@ -121,7 +121,7 @@ INSERT INTO dock_ship (
   id_pkk, approved_by_operator, manifest_approved_at, manifest_document_url,
   approve_manifest, tootlip
 ) VALUES (
-  '$id', 101, 348, 1, 1, 1,
+  '$id', 1011, 348, 1, 1, 1,
   1500000.00, 1200.00, 1, 1800000.00, 0,
   '1', 'A', TRUNC($NOW_WIB), $NOW_WIB, $NOW_WIB,
   NULL, NULL, NULL, NULL,

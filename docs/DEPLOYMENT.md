@@ -29,8 +29,8 @@ Consumer memeriksa ulang `branch_id` dan `harbor_id` di payload. Event pelabuhan
 ## Urutan instalasi
 
 1. Buat queue persistent untuk setiap kombinasi cabang dan pelabuhan di TIBCO EMS (plus queue error bila dipakai).
-2. Di Oracle cloud, jalankan `docs/ddl/dock_ship-oracle.sql` (bila tabel belum ada), lalu migrasi cloud V1 sampai V5 lewat `sqlplus` (`V1__create_integration_outbox.sql`, `V2__create_integration_poll_checkpoint.sql`, `V3__create_integration_poll_error.sql`, `V4__add_dock_ship_updated_at_index.sql`, `V5__create_dock_ship_updated_at_trigger.sql`).
-3. Di Oracle lokal tiap pelabuhan, jalankan `docs/ddl/dock_ship-oracle.sql` (bila belum ada), lalu migrasi lokal V1 dan V2 lewat `sqlplus` (`V1__create_integration_inbox.sql`, `V2__create_integration_sync_state.sql`).
+2. Di Oracle cloud, jalankan `docs/ddl/dock_ship-oracle.sql` (bila tabel belum ada), lalu migrasi cloud V1 sampai V6 lewat `sqlplus` (`V1__create_integration_outbox.sql`, `V2__create_integration_poll_checkpoint.sql`, `V3__create_integration_poll_error.sql`, `V4__add_dock_ship_updated_at_index.sql`, `V5__create_dock_ship_updated_at_trigger.sql`, `V6__widen_dock_ship_branch_harbor.sql`).
+3. Di Oracle lokal tiap pelabuhan, jalankan `docs/ddl/dock_ship-oracle.sql` (bila belum ada), lalu migrasi lokal V1 sampai V3 lewat `sqlplus` (`V1__create_integration_inbox.sql`, `V2__create_integration_sync_state.sql`, `V3__widen_dock_ship_branch_harbor.sql`).
 4. Set konfigurasi JDBC Oracle (`jdbc:oracle:thin:@//host:port/service`, kredensial, dan `SPRING_DATASOURCE_HIKARI_SCHEMA` bila perlu) serta koneksi EMS (mode langsung atau JNDI).
 5. Deploy `local-consumer` pada masing-masing server lokal dengan `PropertiesLauncher` dan `-Duser.timezone=Asia/Jakarta`.
 6. Deploy `cloud-publisher` dengan folder `lib/` berisi JAR client TIBCO EMS versi Jakarta:

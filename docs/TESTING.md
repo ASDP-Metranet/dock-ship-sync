@@ -16,10 +16,10 @@ Testing dibagi tiga tahap:
 
 ### Langkah
 1. Jalankan `mvn -B clean verify` dari root repositori.
-2. Hasil yang diharapkan: `BUILD SUCCESS`, 107 test lulus (28 tes penerimaan), 0 error, 0 failure:
+2. Hasil yang diharapkan: `BUILD SUCCESS`, 111 test lulus (32 tes penerimaan), 0 error, 0 failure:
    - `shared-contract`: 10 test (`DockShipQueueNameTest`, `JndiEnvironmentTest`, `DirectConnectionFactoryTest`).
-   - `cloud-publisher`: 63 test (unit, integrasi Oracle Free 23ai + Artemis, dan 20 tes penerimaan termasuk `DirectConnectionModeAcceptanceTest`, `OracleUpdatedAtTriggerAcceptanceTest`, `OracleKeysetOrderAcceptanceTest`, `OracleMigrationIdempotencyAcceptanceTest`).
-   - `local-consumer`: 34 test (unit, integrasi Oracle Free 23ai + Artemis, dan 8 tes penerimaan termasuk `LocalDirectConnectionModeAcceptanceTest`, `LocalOracleUpsertAcceptanceTest`, `LocalOracleMigrationIdempotencyAcceptanceTest`).
+   - `cloud-publisher`: 65 test (unit, integrasi Oracle Free 23ai + Artemis, dan 22 tes penerimaan termasuk `DirectConnectionModeAcceptanceTest`, `OracleUpdatedAtTriggerAcceptanceTest`, `OracleKeysetOrderAcceptanceTest`, `OracleMigrationIdempotencyAcceptanceTest`, `BranchFourDigitAcceptanceTest`, `WidenBranchHarborMigrationAcceptanceTest`).
+   - `local-consumer`: 36 test (unit, integrasi Oracle Free 23ai + Artemis, dan 10 tes penerimaan termasuk `LocalDirectConnectionModeAcceptanceTest`, `LocalOracleUpsertAcceptanceTest`, `LocalOracleMigrationIdempotencyAcceptanceTest`, `BranchFourDigitLocalAcceptanceTest`, `WidenBranchHarborLocalMigrationAcceptanceTest`).
 3. Bila gagal, periksa laporan di `*/target/surefire-reports/`.
 
 `src/test/resources/test-dock-ship-schema.sql` di kedua modul adalah salinan persis `docs/ddl/dock_ship-oracle.sql`.
