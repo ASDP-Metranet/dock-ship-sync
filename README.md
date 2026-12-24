@@ -1,36 +1,35 @@
 # Ferizy Dock Ship Sync
 
-Reference implementation for one-way synchronization of `Core_ticketing.dock_ship` from the online/cloud database to one local server per harbor.
+Implementasi sinkronisasi satu arah tabel `dock_ship` dari Oracle Database 23ai di sisi cloud ke satu server lokal Oracle 23ai per pelabuhan.
 
 ## Architecture
 
 ```text
-Cloud DB + Outbox -> Cloud Publisher -> TIBCO EMS queue per harbor
-                                           |
-             +-----------------------------+-----------------------------+
-             v                             v                             v
-       Harbor A queue                Harbor B queue                Harbor C queue
-       Local Consumer A              Local Consumer B              Local Consumer C
-       Local DB A                    Local DB B                    Local DB C
+Cloud DB (Oracle 23ai) + Outbox -> Cloud Publisher -> TIBCO EMS queue per harbor
+                                                          |
+             +--------------------------------------------+--------------------------------------------+
+             v                                            v                                            v
+       Harbor A queue                               Harbor B queue                               Harbor C queue
+       Local Consumer A                             Local Consumer B                             Local Consumer C
+       Local DB A (Oracle 23ai)                     Local DB B (Oracle 23ai)                     Local DB C (Oracle 23ai)
 ```
 
-The repository contains three Maven modules:
+Repositori ini terdiri dari tiga modul Maven:
 
-- `shared-contract`: versioned JSON event contract shared by both applications.
-- `cloud-publisher`: claims transactional outbox records and publishes persistent JMS messages.
-- `local-consumer`: validates the destination harbor, deduplicates through an inbox, and upserts `dock_ship` locally.
+- `shared-contract`: kontrak event JSON versi 1, utilitas nama queue, `JndiEnvironment`, dan `DirectConnectionFactory`.
+- `cloud-publisher`: membaca perubahan `dock_ship` per `(updated_at, id)` dan `(created_at, id)` ke `integration_outbox`, mengklaim outbox, dan menerbitkan pesan JMS persistent.
+- `local-consumer`: memvalidasi pelabuhan tujuan, melakukan deduplikasi lewat inbox, dan melakukan `MERGE` upsert ke `dock_ship` lokal.
 
-Publisher and consumer are separate deployable applications. Every harbor deploys the same consumer artifact with different `SITE_BRANCH_ID`, `SITE_HARBOR_ID`, and queue configuration.
+Publisher dan consumer dideploy terpisah. Semua pelabuhan memakai artefak `local-consumer` yang sama dengan perbedaan konfigurasi `SITE_BRANCH_ID`, `SITE_HARBOR_ID`, dan datasource lokal.
 
 ## Prerequisites
 
 - Java 17
 - Maven 3.9+
-- MySQL/MariaDB
-- A Jakarta JMS-compatible connection factory supplied through JNDI
-- TIBCO EMS Jakarta client libraries in the deployment environment
+- Oracle Database 23ai (cloud dan lokal)
+- TIBCO EMS Jakarta client libraries di lingkungan deploy (mode koneksi langsung lewat `JMS_CONNECTION_FACTORY_CLASS` + `JMS_SERVER_URL`, atau mode JNDI)
 
-The repository intentionally does not commit proprietary TIBCO EMS JAR files. In production, expose the vendor `ConnectionFactory` through JNDI. The application only depends on standard Jakarta JMS APIs.
+Repositori tidak menyertakan JAR proprietary TIBCO EMS. Jalankan `cloud-publisher` dan `local-consumer` memakai `PropertiesLauncher` dengan `-Dloader.path=lib/` menunjuk direktori JAR client TIBCO EMS versi Jakarta, dan selalu sertakan `-Duser.timezone=Asia/Jakarta`. Kedua aplikasi menolak start bila zona waktu JVM berbeda dari `SYNC_EXPECTED_TIME_ZONE` (default `Asia/Jakarta`).
 
 ## Build
 
@@ -40,57 +39,61 @@ mvn clean verify
 
 ## Tests
 
-`mvn clean verify` runs unit tests and integration tests. The integration tests (`*IntegrationTest`) start MySQL 8 and ActiveMQ Artemis through Testcontainers, so Docker must be running. Artemis stands in for TIBCO EMS: both are reached through Jakarta JMS and JNDI, so the application code is unchanged.
+`mvn clean verify` menjalankan 107 tes unit, integrasi, dan penerimaan (28 tes penerimaan). Tes integrasi menjalankan Oracle Free 23ai (`gvenzl/oracle-free:23-slim-faststart`) dan ActiveMQ Artemis melalui Testcontainers, sehingga Docker harus aktif.
 
-Without a local JDK 17, run the whole build inside Docker (PowerShell, from the repository root):
+Tanpa JDK 17 lokal, jalankan dari root repositori lewat container Maven. PowerShell:
 
 ```powershell
 docker run --rm -v //var/run/docker.sock:/var/run/docker.sock -e TESTCONTAINERS_HOST_OVERRIDE=host.docker.internal -v "${PWD}:/workspace" -v "$env:USERPROFILE\.m2\repository:/root/.m2/repository" -w /workspace maven:3.9.9-eclipse-temurin-17 mvn -B clean verify
 ```
 
-The `dock_ship` DDL used by the tests (`src/test/resources/test-dock-ship-schema.sql`) is an approximation; replace it with the production DDL when available.
+macOS / Linux:
+
+```bash
+docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -e TESTCONTAINERS_HOST_OVERRIDE=host.docker.internal -v "$PWD:/workspace" -v "$HOME/.m2/repository:/root/.m2/repository" -w /workspace maven:3.9.9-eclipse-temurin-17 mvn -B clean verify
+```
+
+DDL `dock_ship` untuk tes (`src/test/resources/test-dock-ship-schema.sql` di kedua modul) disalin langsung dari [`docs/ddl/dock_ship-oracle.sql`](docs/ddl/dock_ship-oracle.sql).
 
 ## Database migrations
 
-- Cloud: `cloud-publisher/src/main/resources/db/migration/V1__create_integration_outbox.sql`, `V2__add_outbox_processing_started_at.sql`
-- Local: `local-consumer/src/main/resources/db/migration/V1__create_integration_inbox.sql`, `V2__add_sync_state_and_inbox_error.sql`
+Format semua file SQL mengikuti aturan `sqlplus` dan `spring.sql.init.separator=/` (tiap statement diakhiri baris `/`).
 
-Apply the scripts with the organization's migration mechanism before starting the applications.
+- DDL `dock_ship`: `docs/ddl/dock_ship-oracle.sql`
+- Cloud: `cloud-publisher/src/main/resources/db/migration/V1__create_integration_outbox.sql`, `V2__create_integration_poll_checkpoint.sql`, `V3__create_integration_poll_error.sql`, `V4__add_dock_ship_updated_at_index.sql` (koordinasikan dengan DBA), `V5__create_dock_ship_updated_at_trigger.sql` (hanya cloud; perlu persetujuan DBA di produksi)
+- Lokal: `local-consumer/src/main/resources/db/migration/V1__create_integration_inbox.sql`, `V2__create_integration_sync_state.sql`
 
-Panduan pemasangan cloud dan setiap server pelabuhan tersedia di [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md). Contoh payload lengkap tersedia di [`docs/EVENT_EXAMPLE.json`](docs/EVENT_EXAMPLE.json).
-
-Panduan lengkap: [`docs/SETUP.md`](docs/SETUP.md) (tatacara setup end-to-end) dan [`docs/MANUAL-TEST.md`](docs/MANUAL-TEST.md) (tatacara uji manual: lokal, end-to-end, sampai staging).
+Panduan pemasangan tersedia di [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md), contoh payload di [`docs/EVENT_EXAMPLE.json`](docs/EVENT_EXAMPLE.json), panduan setup di [`docs/SETUP.md`](docs/SETUP.md), dan panduan uji di [`docs/TESTING.md`](docs/TESTING.md) serta [`docs/MANUAL-TEST.md`](docs/MANUAL-TEST.md).
 
 ## Important design decisions
 
-- Synchronization is cloud-to-local only.
-- Each harbor has a dedicated persistent queue.
-- `dock_ship.id` is a `VARCHAR(100)` and is never mapped to a number.
-- Transport is at-least-once; inbox deduplication provides effectively-once database updates.
-- Ordering: events are compared by `source_updated_at`, with `occurred_at` (microsecond precision) as the tie-breaker, against the last applied version in `integration_sync_state`. That row is locked (`SELECT ... FOR UPDATE`) so parallel consumers process the same `dock_ship.id` one at a time. A monotonic `sync_version BIGINT` is still recommended because `occurred_at` depends on the publisher clocks.
-- Events that can never succeed (invalid JSON, unsupported schema, other harbor) are recorded as `REJECTED` in `integration_inbox`, forwarded to `DOCK_SHIP_ERROR_QUEUE` when configured, and acknowledged instead of being redelivered forever. Database and JMS failures are still retried through redelivery.
-- Outbox rows stuck in `PROCESSING` longer than `PUBLISHER_PROCESSING_TIMEOUT_SECONDS` (default 300) are moved back to `RETRY`.
-- `id_pkk` and `manifest_document_url` are protected from accidental null overwrite.
-- The physical column name `tootlip` is preserved exactly as defined in the current DDL.
+- Change capture: `cloud-publisher` memantau `dock_ship` lewat dua jalur dengan checkpoint terpisah di `integration_poll_checkpoint` (`last_id` awal `' '`): `dock_ship` membaca `(updated_at, id)` dan `dock_ship_created` membaca `(created_at, id)` untuk baris dengan `updated_at IS NULL`. Checkpoint dikunci `SELECT ... FOR UPDATE`.
+- Trigger `trg_dock_ship_updated_at` (V5 cloud) hanya dipasang di DB cloud agar setiap `UPDATE` mengisi `updated_at` jam WIB; DB lokal tidak memakai trigger supaya nilai `updated_at` tetap sama dengan cloud.
+- Waktu "sekarang" di seluruh SQL memakai `CAST(SYSTIMESTAMP AT TIME ZONE 'Asia/Jakarta' AS TIMESTAMP(0))`. Setiap koneksi Hikari menjalankan `ALTER SESSION SET NLS_SORT=BINARY NLS_COMP=BINARY`.
+- Baris rusak yang gagal dipetakan dicatat di `integration_poll_error` lalu dilewati tanpa menghentikan batch.
+- Sinkronisasi hanya satu arah (cloud ke lokal), dengan queue persistent terpisah per pelabuhan.
+- `dock_ship.id` bertipe `VARCHAR2(100 CHAR)` dan tidak pernah dipetakan ke angka.
+- Pengurutan event memakai `source_updated_at` lalu `occurred_at` terhadap `integration_sync_state` (dikunci `FOR UPDATE`), dengan perlindungan kolom manifest (`id_pkk`, `approved_by_operator`, `manifest_approved_at`, `manifest_document_url`, `approve_manifest`, `tootlip`) dari penimpaan `NULL` lewat `COALESCE` pada `MERGE`.
+- Nama kolom fisik `tootlip` dipertahankan sesuai DDL.
 
 ## Local consumer deployment example
 
 ```text
 SITE_BRANCH_ID=1
 SITE_HARBOR_ID=10
-DOCK_SHIP_QUEUE=FERIZY.DOCK_SHIP.BRANCH.001.HARBOR.010
-DOCK_SHIP_ERROR_QUEUE=FERIZY.DOCK_SHIP.ERROR.BRANCH.001.HARBOR.010   # optional
-SPRING_DATASOURCE_URL=jdbc:mysql://localhost:3306/Core_ticketing
-SPRING_DATASOURCE_USERNAME=...
+# Queue utama otomatis menjadi FERIZY.DOCK_SHIP.BRANCH.001.HARBOR.010
+DOCK_SHIP_ERROR_QUEUE=FERIZY.DOCK_SHIP.ERROR.BRANCH.001.HARBOR.010   # opsional
+SPRING_DATASOURCE_URL=jdbc:oracle:thin:@//db-lokal:1521/FREEPDB1
+SPRING_DATASOURCE_USERNAME=CORE_TICKETING
 SPRING_DATASOURCE_PASSWORD=...
-JMS_JNDI_INITIAL_CONTEXT_FACTORY=...
-JMS_JNDI_PROVIDER_URL=...
-JMS_JNDI_CONNECTION_FACTORY=...
+SPRING_DATASOURCE_HIKARI_SCHEMA=CORE_TICKETING
+JMS_CONNECTION_FACTORY_CLASS=com.tibco.tibjms.TibjmsConnectionFactory
+JMS_SERVER_URL=tcp://ems-host:31000
 ```
 
 ## Integration point in the online application
 
-The online business transaction must update `dock_ship` and insert an outbox row in the same database transaction. Call `DockShipOutboxService.enqueueCurrentState(id, eventType)` from that transaction after updating the row.
+Bila aplikasi bisnis ingin mengirim event instan di transaksi yang sama dengan pembaruan `dock_ship`, panggil `DockShipOutboxService.enqueueCurrentState(id, eventType)`:
 
 ```java
 @Transactional
@@ -100,4 +103,4 @@ public void updateDockShip(DockShipCommand command) {
 }
 ```
 
-Do not let each local server query the cloud database directly. The cloud publishes one event to the queue belonging to the row's `branch_id` and `harbor_id`; only the consumer configured for that site accepts it.
+Server lokal tidak boleh mengakses database cloud secara langsung.

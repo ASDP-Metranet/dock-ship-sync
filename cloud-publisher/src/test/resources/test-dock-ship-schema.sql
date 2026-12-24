@@ -1,32 +1,36 @@
--- Perkiraan DDL dock_ship untuk test saja (DDL asli tidak ada di repo ini). branch_id/harbor_id dibuat UNSIGNED
--- dan boolean TINYINT(1) untuk menguji konversi tipe Connector/J di DockShipRowMapper.
--- Ganti dengan DDL produksi bila tersedia agar test mencerminkan tipe kolom sebenarnya.
+-- DDL dock_ship untuk Oracle Database 23ai (PLAN-3 K3, PLAN-4 K1), dikonversi dari DDL DB dev lama (berkas dock_ship-dev.sql).
+-- Format PLAN-3 K5: tiap statement diakhiri baris berisi garis miring saja. Dipakai test (spring.sql.init) dan harness (sqlplus).
 CREATE TABLE IF NOT EXISTS dock_ship (
-  id VARCHAR(100) NOT NULL,
-  branch_id INT UNSIGNED NULL,
-  harbor_id INT UNSIGNED NULL,
-  route_id BIGINT NULL,
-  ship_id INT NULL,
-  dock_id INT NULL,
-  dock_price DECIMAL(15,2) NULL,
-  ship_grt DECIMAL(10,2) NULL,
-  bea_call INT NULL,
-  bea_sandar DECIMAL(15,2) NULL,
-  bea_kepil INT NULL,
-  gs_shift VARCHAR(10) NULL,
-  gs_regu VARCHAR(10) NULL,
-  gs_rekap DATETIME NULL,
-  dock_time DATETIME NULL,
-  created_at DATETIME NULL,
-  pend_hewan DECIMAL(15,2) NULL,
-  pend_curah DECIMAL(15,2) NULL,
-  pend_pos DECIMAL(15,2) NULL,
-  updated_at DATETIME NULL,
-  id_pkk VARCHAR(100) NULL,
-  approved_by_operator VARCHAR(100) NULL,
-  manifest_approved_at DATETIME NULL,
-  manifest_document_url VARCHAR(500) NULL,
-  approve_manifest TINYINT(1) NULL,
-  tootlip TINYINT(1) NULL,
-  PRIMARY KEY (id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+  id VARCHAR2(100 CHAR) NOT NULL,
+  branch_id NUMBER(10),
+  harbor_id NUMBER(10),
+  route_id NUMBER(20),
+  ship_id NUMBER(10),
+  dock_id NUMBER(10),
+  dock_price NUMBER(16,2) NOT NULL,
+  ship_grt NUMBER(16,2) NOT NULL,
+  bea_call NUMBER(10) DEFAULT 1 NOT NULL,
+  bea_sandar NUMBER(16,2) NOT NULL,
+  bea_kepil NUMBER(10) DEFAULT 0,
+  gs_shift VARCHAR2(255 CHAR),
+  gs_regu VARCHAR2(255 CHAR),
+  gs_rekap TIMESTAMP(0),
+  dock_time TIMESTAMP(0),
+  created_at TIMESTAMP(0),
+  pend_hewan NUMBER,
+  pend_curah NUMBER,
+  pend_pos NUMBER,
+  updated_at TIMESTAMP(0),
+  id_pkk VARCHAR2(100 CHAR),
+  approved_by_operator VARCHAR2(120 CHAR),
+  manifest_approved_at TIMESTAMP(0),
+  manifest_document_url VARCHAR2(255 CHAR),
+  approve_manifest NUMBER(1),
+  tootlip NUMBER(1),
+  CONSTRAINT pk_dock_ship PRIMARY KEY (id)
+)
+/
+CREATE INDEX IF NOT EXISTS dock_ship_searching ON dock_ship (gs_rekap, gs_shift, gs_regu, branch_id, harbor_id, route_id, ship_id)
+/
+CREATE INDEX IF NOT EXISTS idx_dock_ship_cover ON dock_ship (created_at, branch_id, ship_id)
+/

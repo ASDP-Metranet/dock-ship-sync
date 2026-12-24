@@ -1,0 +1,29 @@
+%%{init: {'themeVariables': {'fontSize': '20px'}}}%%
+flowchart TD
+    App["Aplikasi Tiket\nINSERT / UPDATE dock_ship"]
+    Trg["Trigger trg_dock_ship_updated_at\n(BEFORE UPDATE, isi updated_at WIB)"]
+    DS[("Tabel dock_ship\n(DB Cloud)")]
+
+    App --> DS
+    App -.->|UPDATE| Trg
+    Trg --> DS
+
+    DS --> J1["Jalur dock_ship\nupdated_at <= jam WIB saat ini - lag\nORDER BY updated_at, id"]
+    DS --> J2["Jalur dock_ship_created\nupdated_at IS NULL\ncreated_at <= jam WIB saat ini - lag"]
+
+    CP[("integration_poll_checkpoint\nFOR UPDATE per poller_name\nlast_id awal = ' '")]
+    CP --> J1
+    CP --> J2
+
+    J1 --> CekRoute{"branch_id &\nharbor_id terisi?"}
+    J2 --> CekRoute
+
+    CekRoute -->|Tidak| SkipRoute["Lewati baris\n(log WARN)"]
+    CekRoute -->|Ya| MapRow["prepareCurrentState\n(DockShipRowMapper)"]
+
+    MapRow -->|RowContentException| PollErr[("Catat ke\nintegration_poll_error\nlalu lewati baris")]
+    MapRow -->|Valid| Outbox[("INSERT integration_outbox\nstatus = PENDING")]
+
+    SkipRoute --> MajuCP["UPDATE integration_poll_checkpoint\n(last_updated_at, last_id)"]
+    PollErr --> MajuCP
+    Outbox --> MajuCP

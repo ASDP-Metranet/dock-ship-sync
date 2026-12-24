@@ -1,0 +1,76 @@
+# Dijalankan hanya lewat .e2e/staging/apps.sh, yang mengekspor semua variabel di bawah dari staging.env.
+# Jangan menulis nilai di file ini.
+services:
+  local-oracle:
+    image: gvenzl/oracle-free:23-slim-faststart
+    environment:
+      TZ: Asia/Jakarta
+      ORACLE_PASSWORD: ${LOCAL_DB_ADMIN_PASSWORD}
+      APP_USER: ${LOCAL_DB_USER}
+      APP_USER_PASSWORD: ${LOCAL_DB_PASSWORD}
+    ports:
+      - "127.0.0.1:${LOCAL_DB_PORT}:1521"
+    volumes:
+      - local-oracle-data:/opt/oracle/oradata
+    healthcheck:
+      test: ["CMD", "healthcheck.sh"]
+      interval: 10s
+      timeout: 5s
+      retries: 60
+      start_period: 30s
+  cloud-publisher:
+    image: eclipse-temurin:17-jre
+    entrypoint: ["java", "-Duser.timezone=Asia/Jakarta", "-Dloader.path=/app/lib", "-cp", "/app/app.jar",
+                 "org.springframework.boot.loader.launch.PropertiesLauncher"]
+    restart: unless-stopped
+    environment:
+      TZ: Asia/Jakarta
+      SPRING_DATASOURCE_URL: ${DSS_DEV_DB_URL}
+      SPRING_DATASOURCE_USERNAME: ${DEV_DB_USER}
+      SPRING_DATASOURCE_PASSWORD: ${DEV_DB_PASSWORD}
+      SPRING_DATASOURCE_HIKARI_SCHEMA: ${DSS_DEV_DB_SCHEMA}
+      PUBLISHER_STUCK_CHECK_DELAY_MS: "10000"
+      PUBLISHER_PROCESSING_TIMEOUT_SECONDS: "60"
+      JMS_CONNECTION_FACTORY_CLASS: ${JMS_CONNECTION_FACTORY_CLASS}
+      JMS_SERVER_URL: ${DSS_JMS_SERVER_URL}
+      JMS_JNDI_INITIAL_CONTEXT_FACTORY: ${JMS_JNDI_INITIAL_CONTEXT_FACTORY}
+      JMS_JNDI_PROVIDER_URL: ${DSS_JMS_PROVIDER_URL}
+      JMS_JNDI_CONNECTION_FACTORY: ${JMS_JNDI_CONNECTION_FACTORY}
+      JMS_USERNAME: ${JMS_USERNAME}
+      JMS_PASSWORD: ${JMS_PASSWORD}
+      JMS_JNDI_EXTRA_PROPERTIES_FILE: ${DSS_JNDI_EXTRA_IN_CONTAINER}
+    volumes:
+      - ${DSS_PUB_JAR}:/app/app.jar:ro
+      - ${DSS_EMS_LIB}:/app/lib:ro
+      - ${DSS_JNDI_EXTRA_FILE}:/app/jndi-extra.properties:ro
+  local-consumer:
+    image: eclipse-temurin:17-jre
+    entrypoint: ["java", "-Duser.timezone=Asia/Jakarta", "-Dloader.path=/app/lib", "-cp", "/app/app.jar",
+                 "org.springframework.boot.loader.launch.PropertiesLauncher"]
+    restart: unless-stopped
+    depends_on:
+      local-oracle:
+        condition: service_healthy
+    environment:
+      TZ: Asia/Jakarta
+      SPRING_DATASOURCE_URL: jdbc:oracle:thin:@//local-oracle:1521/${LOCAL_DB_SERVICE}
+      SPRING_DATASOURCE_USERNAME: ${LOCAL_DB_USER}
+      SPRING_DATASOURCE_PASSWORD: ${LOCAL_DB_PASSWORD}
+      SPRING_DATASOURCE_HIKARI_SCHEMA: ${LOCAL_DB_USER}
+      SITE_BRANCH_ID: ${E2E_BRANCH_ID}
+      SITE_HARBOR_ID: ${E2E_HARBOR_ID}
+      DOCK_SHIP_ERROR_QUEUE: ${DSS_ERROR_QUEUE}
+      JMS_CONNECTION_FACTORY_CLASS: ${JMS_CONNECTION_FACTORY_CLASS}
+      JMS_SERVER_URL: ${DSS_JMS_SERVER_URL}
+      JMS_JNDI_INITIAL_CONTEXT_FACTORY: ${JMS_JNDI_INITIAL_CONTEXT_FACTORY}
+      JMS_JNDI_PROVIDER_URL: ${DSS_JMS_PROVIDER_URL}
+      JMS_JNDI_CONNECTION_FACTORY: ${JMS_JNDI_CONNECTION_FACTORY}
+      JMS_USERNAME: ${JMS_USERNAME}
+      JMS_PASSWORD: ${JMS_PASSWORD}
+      JMS_JNDI_EXTRA_PROPERTIES_FILE: ${DSS_JNDI_EXTRA_IN_CONTAINER}
+    volumes:
+      - ${DSS_CON_JAR}:/app/app.jar:ro
+      - ${DSS_EMS_LIB}:/app/lib:ro
+      - ${DSS_JNDI_EXTRA_FILE}:/app/jndi-extra.properties:ro
+volumes:
+  local-oracle-data:

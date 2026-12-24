@@ -1,0 +1,24 @@
+%%{init: {'themeVariables': {'fontSize': '20px'}}}%%
+flowchart TD
+    Msg["Pesan masuk dari queue pelabuhan\n(DockShipListener.receive)"]
+    Parse{"Parse JSON\nDockShipEvent valid?"}
+    Val{"DockShipEventValidator\nschema v1 & cocok\nSITE_BRANCH_ID / HARBOR_ID?"}
+    Lock["Kunci baris aggregate_id\ndi integration_sync_state\n(SELECT ... FOR UPDATE)"]
+    Dup{"event_id sudah ada\ndi integration_inbox?"}
+    Stale{"Event lebih lama dari\nsync_state / dock_ship lokal?\n(EventOrdering.isStale)"}
+
+    Rej["RejectedEventHandler.reject\nINSERT integration_inbox (REJECTED)\n+ teruskan ke sync.error-queue jika diisi\n+ ACK pesan"]
+    SkipDup["Kembalikan DUPLICATE\n(tanpa tulis ulang, ACK)"]
+    Ign["INSERT integration_inbox\n(status = IGNORED_OLD_EVENT)\n(dock_ship lokal tidak diubah)"]
+    Apply["MERGE INTO dock_ship\n(COALESCE kolom manifest)\nUPDATE integration_sync_state\nINSERT integration_inbox (SUCCESS)"]
+
+    Msg --> Parse
+    Parse -->|Gagal| Rej
+    Parse -->|Valid| Val
+    Val -->|Tidak cocok / rusak| Rej
+    Val -->|Valid| Lock
+    Lock --> Dup
+    Dup -->|Ya| SkipDup
+    Dup -->|Tidak| Stale
+    Stale -->|Ya| Ign
+    Stale -->|Tidak| Apply

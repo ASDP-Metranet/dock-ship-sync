@@ -1,0 +1,22 @@
+%%{init: {'themeVariables': {'fontSize': '20px'}}}%%
+flowchart TD
+    CLI["Jalankan cloud-publisher mode resync\n--sync.resync.enabled=true\n(JMS & scheduler nonaktif)"]
+    Mode{"Mode resync?"}
+    Single["Mode satu ID\n--sync.resync.dock-ship-id"]
+    Harbor["Mode per pelabuhan\nbranch-id & harbor-id\n(opsional updated-since)"]
+    Batch["Ambil batch keyset ORDER BY id\nFETCH FIRST sync.resync.batch-size\n(default 500, id > lastId)"]
+    Enq["DockShipOutboxService.enqueueCurrentState\nINSERT integration_outbox (PENDING)"]
+    More{"Batch masih ada?"}
+    Done["Catat progres & keluar\nexit code 0"]
+    Pub["OutboxPublisher (instance aktif)\nmengirim event ke TIBCO EMS"]
+
+    CLI --> Mode
+    Mode -->|Satu ID| Single
+    Mode -->|Per pelabuhan| Harbor
+    Single --> Enq
+    Harbor --> Batch
+    Batch --> Enq
+    Enq --> More
+    More -->|Ya| Batch
+    More -->|Tidak / selesai| Done
+    Enq -.->|dibaca berkala| Pub

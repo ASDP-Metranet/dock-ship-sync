@@ -1,148 +1,80 @@
 # Panduan Testing Dock Ship Sync
 
-Testing dibagi dua tahap:
+Testing dibagi tiga tahap:
 
-1. **Test otomatis** di laptop, memakai Docker (MySQL + ActiveMQ Artemis sebagai pengganti TIBCO EMS).
-2. **Test end-to-end di staging**, memakai TIBCO EMS dan database yang sebenarnya.
+1. **Test otomatis** (`mvn clean verify`) memakai Docker: Oracle Free 23ai (`gvenzl/oracle-free:23-slim-faststart`) dan ActiveMQ Artemis sebagai pengganti TIBCO EMS.
+2. **Latihan end-to-end lokal** lewat `.e2e/staging/rehearsal.sh` (dua container Oracle Free 23ai + Artemis + kedua aplikasi dalam container).
+3. **Test end-to-end staging** terhadap Oracle dev ASDP + TIBCO EMS staging + container `local-oracle`.
 
 ---
 
-## Tahap 1 — Test otomatis (laptop)
+## Tahap 1 — Test otomatis
 
 ### Prasyarat
 - Docker Desktop berjalan.
-- Tidak perlu JDK/Maven lokal; build dijalankan di container.
+- Java 17 + Maven 3.9+ (atau jalankan lewat container Maven, lihat `README.md`).
 
 ### Langkah
-1. Buka PowerShell di folder repository.
-2. Jalankan:
-   ```powershell
-   docker run --rm -v //var/run/docker.sock:/var/run/docker.sock -e TESTCONTAINERS_HOST_OVERRIDE=host.docker.internal -v "${PWD}:/workspace" -v "$env:USERPROFILE\.m2\repository:/root/.m2/repository" -w /workspace maven:3.9.9-eclipse-temurin-17 mvn -B clean verify
-   ```
-3. Tunggu ±3 menit. Hasil yang diharapkan: `BUILD SUCCESS` dan 28 test lulus:
+1. Jalankan `mvn -B clean verify` dari root repositori.
+2. Hasil yang diharapkan: `BUILD SUCCESS`, 111 test lulus (32 tes penerimaan), 0 error, 0 failure:
+   - `shared-contract`: 10 test (`DockShipQueueNameTest`, `JndiEnvironmentTest`, `DirectConnectionFactoryTest`).
+   - `cloud-publisher`: 65 test (unit, integrasi Oracle Free 23ai + Artemis, dan 22 tes penerimaan termasuk `DirectConnectionModeAcceptanceTest`, `OracleUpdatedAtTriggerAcceptanceTest`, `OracleKeysetOrderAcceptanceTest`, `OracleMigrationIdempotencyAcceptanceTest`, `BranchFourDigitAcceptanceTest`, `WidenBranchHarborMigrationAcceptanceTest`).
+   - `local-consumer`: 36 test (unit, integrasi Oracle Free 23ai + Artemis, dan 10 tes penerimaan termasuk `LocalDirectConnectionModeAcceptanceTest`, `LocalOracleUpsertAcceptanceTest`, `LocalOracleMigrationIdempotencyAcceptanceTest`, `BranchFourDigitLocalAcceptanceTest`, `WidenBranchHarborLocalMigrationAcceptanceTest`).
+3. Bila gagal, periksa laporan di `*/target/surefire-reports/`.
 
-   | Test | Jumlah | Isi |
-   |---|---|---|
-   | `QueueRouterTest` | 2 | Nama queue per pelabuhan |
-   | `DockShipRowMapperTest` | 3 | Konversi tipe kolom MySQL |
-   | `DockShipEventValidatorTest` | 5 | Validasi event dan pelabuhan |
-   | `EventOrderingTest` | 7 | Aturan urutan event |
-   | `CloudPublisherIntegrationTest` | 3 | Outbox → publish → queue, retry, PROCESSING tertahan |
-   | `LocalConsumerIntegrationTest` | 8 | Queue → database lokal, duplikat, urutan, reject, paralel |
-
-4. Bila gagal, laporan detail ada di `*/target/surefire-reports/`.
-
-> Sebelum test, ganti `src/test/resources/test-dock-ship-schema.sql` (di kedua modul) dengan DDL `dock_ship` produksi bila tersedia.
-
----
-## Tahap 1b — End-to-end lokal satu perintah (tanpa TIBCO)
-
-Harness `sh .e2e/up.sh` menjalankan seluruh rantai nyata: MySQL cloud, MySQL lokal,
-ActiveMQ Artemis, `cloud-publisher`, dan `local-consumer`. Berbeda dengan test otomatis,
-kedua aplikasi benar-benar jalan sebagai proses terpisah dan berkomunikasi lewat broker.
-
-```bash
-sh .e2e/up.sh     # infrastruktur + migrasi + aplikasi + skenario + tabel hasil
-sh .e2e/down.sh   # hentikan dan hapus container
-```
-
-Sekali saja, agar dependensi tersedia offline di `~/.m2`:
-
-```bash
-docker run --rm -v "$(cygpath -w "$PWD")":/workspace -v "$(cygpath -w "$HOME/.m2/repository")":/root/.m2/repository -w /workspace maven:3.9.9-eclipse-temurin-17 mvn -B -DskipTests install
-```
-
-Port yang dipakai: cloud `3307`, lokal `3308`, Artemis `61616`. Log ada di `.e2e/log/`.
-Seed awal: `.e2e/cloud-seed.sql`; skenario tambahan: `.e2e/scenarios.sql`.
-
-Hasil yang harus terlihat:
-
-| Event | Status inbox | Arti |
-|---|---|---|
-| `1111…` | `SUCCESS` | data baru diterapkan |
-| `1111…` dipublikasikan ulang | tetap 1 baris | dedup bekerja |
-| `2222…` (lebih tua) | `IGNORED_OLD_EVENT` | urutan ditegakkan |
-| `3333…` (harbor 11) | `REJECTED` | pelabuhan lain ditolak |
-| `4444…` (lebih baru) | `SUCCESS` | data lokal jadi versi terbaru |
+`src/test/resources/test-dock-ship-schema.sql` di kedua modul adalah salinan persis `docs/ddl/dock_ship-oracle.sql`.
 
 ---
 
-## Tahap 2 — Test end-to-end di staging
+## Tahap 1b — Latihan end-to-end lokal (`rehearsal.sh`)
+
+Latihan menjalankan seluruh skenario S1–S11, G1–G3, dan `PROBE-DBLOKAL` di laptop tanpa menyentuh DB dev atau EMS staging. Memori Docker Desktop minimal 6 GiB karena dua container Oracle Free berjalan bersamaan (`dss-rh-cloud-oracle` dan `local-oracle` pada project `dss-rh`).
+
+```bash
+bash .e2e/staging/rehearsal.sh up
+bash .e2e/staging/rehearsal.sh run apps.sh up-db
+bash .e2e/staging/rehearsal.sh run preflight.sh
+bash .e2e/staging/rehearsal.sh run migrate.sh dev
+bash .e2e/staging/rehearsal.sh run migrate.sh local
+bash .e2e/staging/rehearsal.sh run apps.sh build
+bash .e2e/staging/rehearsal.sh run apps.sh start consumer
+bash .e2e/staging/rehearsal.sh run apps.sh start publisher
+bash .e2e/staging/rehearsal.sh run scenario.sh all
+bash .e2e/staging/rehearsal.sh run check.sh
+bash .e2e/staging/rehearsal.sh run apps.sh stop all
+bash .e2e/staging/rehearsal.sh down
+```
+
+Hasil yang diharapkan: 14 pemeriksaan (S1–S11, G1–G3) berstatus `LULUS` (`GAGAL=0`) dan satu baris `PROBE-DBLOKAL HASIL=TERKIRIM|HILANG`.
+
+---
+
+## Tahap 2 — Test end-to-end di staging (Oracle dev + TIBCO EMS)
 
 ### 2.1 Persiapan
-
-1. **TIBCO EMS** (oleh administrator middleware), contoh untuk dua pelabuhan:
-   ```text
-   create queue FERIZY.DOCK_SHIP.BRANCH.001.HARBOR.010
-   create queue FERIZY.DOCK_SHIP.BRANCH.001.HARBOR.011
-   create queue FERIZY.DOCK_SHIP.ERROR.BRANCH.001.HARBOR.010
-   create queue FERIZY.DOCK_SHIP.ERROR.BRANCH.001.HARBOR.011
+1. Salin `.e2e/staging/staging.env.example` menjadi `.e2e/staging/staging.env` dan isi kredensial Oracle dev, container `local-oracle`, pelabuhan uji, dan TIBCO EMS (mode langsung).
+2. Taruh JAR client TIBCO EMS versi Jakarta di `.e2e/staging/lib/`.
+3. Nyalakan `local-oracle` dan jalankan preflight:
+   ```bash
+   bash .e2e/staging/apps.sh up-db
+   bash .e2e/staging/preflight.sh
    ```
-   Pastikan queue bersifat persistent dan batas redelivery + dead-letter queue sudah diatur.
-2. **Database cloud**: jalankan `V1__create_integration_outbox.sql` lalu `V2__add_outbox_processing_started_at.sql`.
-3. **Database lokal tiap pelabuhan**: jalankan `V1__create_integration_inbox.sql` lalu `V2__add_sync_state_and_inbox_error.sql`.
-4. **Build JAR**: jalankan perintah Tahap 1; hasilnya di `cloud-publisher/target/` dan `local-consumer/target/`.
-5. **Jalankan local-consumer** di setiap server pelabuhan (contoh pelabuhan 10):
-   ```powershell
-   $env:SITE_BRANCH_ID="1"; $env:SITE_HARBOR_ID="10"
-   $env:DOCK_SHIP_QUEUE="FERIZY.DOCK_SHIP.BRANCH.001.HARBOR.010"
-   $env:DOCK_SHIP_ERROR_QUEUE="FERIZY.DOCK_SHIP.ERROR.BRANCH.001.HARBOR.010"
-   $env:SPRING_DATASOURCE_URL="jdbc:mysql://localhost:3306/Core_ticketing"
-   $env:SPRING_DATASOURCE_USERNAME="..."; $env:SPRING_DATASOURCE_PASSWORD="..."
-   $env:JMS_JNDI_INITIAL_CONTEXT_FACTORY="com.tibco.tibjms.naming.TibjmsInitialContextFactory"
-   $env:JMS_JNDI_PROVIDER_URL="tibjmsnaming://ems-host:7222"
-   $env:JMS_JNDI_CONNECTION_FACTORY="QueueConnectionFactory"
-   java "-Dloader.path=lib/" -cp local-consumer-0.1.0-SNAPSHOT.jar org.springframework.boot.loader.launch.PropertiesLauncher
+   Pastikan `PREFLIGHT_GAGAL=0`.
+4. Terapkan migrasi lewat `migrate.sh dev` dan `migrate.sh local`, lalu verifikasi `migrate.sh --verify dev` dan `migrate.sh --verify local` (`BELUM=0`).
+5. Build dan jalankan aplikasi:
+   ```bash
+   bash .e2e/staging/apps.sh build
+   bash .e2e/staging/apps.sh start consumer
+   bash .e2e/staging/apps.sh start publisher
    ```
-   Folder `lib/` berisi JAR client TIBCO EMS versi Jakarta. Sesuaikan dengan standar deployment yang berlaku.
-6. **Jalankan cloud-publisher** dengan env datasource cloud dan JNDI yang sama.
-7. Cek log kedua aplikasi: tidak ada error saat start, listener terhubung ke queue.
 
-### 2.2 Query bantu
+### 2.2 Skenario (S1–S11, G1–G3, PROBE-DBLOKAL)
+Jalankan per skenario dengan `bash .e2e/staging/scenario.sh <ID>` lalu cek dengan `bash .e2e/staging/check.sh <ID>`, dan simpan hasil akhir dengan `bash .e2e/staging/check.sh --save` (`GAGAL=0`).
 
-Cloud — status outbox:
-```sql
-SELECT event_id, aggregate_id, destination_queue, status, retry_count, last_error, created_at, published_at
-FROM integration_outbox ORDER BY created_at DESC LIMIT 20;
+### 2.3 Bersih-bersih
+```bash
+bash .e2e/staging/apps.sh stop all
+bash .e2e/staging/cleanup.sh --yes
+bash .e2e/staging/cleanup.sh --verify   # SISA=0
+bash .e2e/staging/apps.sh down
 ```
-
-Lokal — hasil pemrosesan:
-```sql
-SELECT event_id, aggregate_id, status, error_message, processed_at
-FROM integration_inbox ORDER BY processed_at DESC LIMIT 20;
-
-SELECT * FROM integration_sync_state WHERE aggregate_id = '<id>';
-```
-
-Bandingkan isi baris (jalankan di cloud dan lokal, hasilnya harus sama):
-```sql
-SELECT MD5(CONCAT_WS('|', id,branch_id,harbor_id,route_id,ship_id,dock_id,dock_price,ship_grt,bea_call,bea_sandar,bea_kepil,
-  gs_shift,gs_regu,gs_rekap,dock_time,created_at,pend_hewan,pend_curah,pend_pos,updated_at,id_pkk,approved_by_operator,
-  manifest_approved_at,manifest_document_url,approve_manifest,tootlip)) AS checksum
-FROM dock_ship WHERE id = '<id>';
-```
-
-### 2.3 Skenario
-
-Centang setiap skenario setelah hasilnya sesuai.
-
-| # | Skenario | Langkah | Hasil yang diharapkan |
-|---|---|---|---|
-| 1 | **Data baru** | Buat `dock_ship` baru untuk pelabuhan 10 lewat aplikasi online. | Outbox `PUBLISHED`; inbox pelabuhan 10 `SUCCESS`; checksum cloud = lokal; pelabuhan 11 tidak menerima apa pun. |
-| 2 | **Update data** | Ubah data yang sama lewat aplikasi online. | Event baru `SUCCESS`; checksum tetap sama. |
-| 3 | **Dua update dalam satu detik** | Ubah data dua kali secepat mungkin (atau lewat script yang memanggil `enqueueCurrentState` dua kali). | Kedua event `SUCCESS`; data lokal = update terakhir. |
-| 4 | **Event dobel** | Di cloud: `UPDATE integration_outbox SET status='PENDING', next_attempt_at=NOW() WHERE event_id='<event skenario 2>';` | Pesan terkirim ulang; inbox tetap 1 baris untuk event itu; data tidak berubah. |
-| 5 | **Event lama datang terlambat** | Jalankan ulang event dari skenario 1 (lebih lama) dengan query skenario 4. | Inbox status `IGNORED_OLD_EVENT`; data lokal tetap versi terbaru. |
-| 6 | **Event salah pelabuhan** | Ambil satu event pelabuhan 10, lalu: `UPDATE integration_outbox SET destination_queue='FERIZY.DOCK_SHIP.BRANCH.001.HARBOR.011', status='PENDING', next_attempt_at=NOW() WHERE event_id='<id>';` | Inbox pelabuhan 11 `REJECTED` dengan `error_message` "pelabuhan lain"; pesan ada di error queue pelabuhan 11; `dock_ship` pelabuhan 11 tidak berubah; log tidak berulang terus. |
-| 7 | **Kolom dilindungi** | Isi `id_pkk`/`manifest_document_url` lalu update data lain di cloud dengan kolom tersebut NULL. | Nilai `id_pkk`/`manifest_document_url` di lokal tetap ada. |
-| 8 | **EMS mati** | Hentikan EMS, ubah data di cloud, tunggu ±1 menit. | Outbox `RETRY`, `retry_count` naik, `last_error` terisi. Nyalakan EMS: status menjadi `PUBLISHED` dan data sampai di lokal. |
-| 9 | **Database lokal mati** | Hentikan MySQL lokal, ubah data di cloud, tunggu, nyalakan kembali. | Pesan tidak hilang (redelivery); setelah MySQL hidup data diterapkan `SUCCESS`. |
-| 10 | **Consumer lokal mati** | Hentikan `local-consumer`, ubah data 3 kali, nyalakan kembali. | Ketiga event diproses; data lokal = update terakhir. |
-| 11 | **Publisher mati saat PROCESSING** | Simulasi: `UPDATE integration_outbox SET status='PROCESSING', processing_started_at=DATE_SUB(NOW(), INTERVAL 10 MINUTE) WHERE event_id='<id>';` | Dalam ±60 detik status menjadi `RETRY`, lalu `PUBLISHED`; log publisher berisi peringatan "tertahan di PROCESSING". |
-| 12 | **Beban** | Ubah ±500 baris `dock_ship` sekaligus untuk satu pelabuhan. | Semua outbox `PUBLISHED`; jumlah inbox `SUCCESS` sesuai; checksum seluruh baris cocok; catat waktu total. |
-
-### 2.4 Kriteria lulus
-- Semua 12 skenario sesuai hasil yang diharapkan.
-- Tidak ada baris outbox yang tertahan di `PENDING`/`RETRY`/`PROCESSING` setelah skenario selesai.
-- Tidak ada pesan yang berulang terus di log consumer.
-- Log tidak memuat password, kredensial EMS, atau payload lengkap.

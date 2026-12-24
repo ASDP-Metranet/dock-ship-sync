@@ -25,13 +25,12 @@ import org.springframework.jms.core.JmsTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.containers.GenericContainer;
-import org.testcontainers.containers.MySQLContainer;
 import org.testcontainers.containers.wait.strategy.Wait;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 /**
- * Menjalankan local-consumer sungguhan terhadap MySQL dan ActiveMQ Artemis (Jakarta JMS lewat JNDI,
+ * Menjalankan local-consumer sungguhan terhadap Oracle Free 23ai dan ActiveMQ Artemis (Jakarta JMS lewat JNDI,
  * pengganti TIBCO EMS). Situs test: branch 1, harbor 10.
  */
 @Testcontainers
@@ -40,9 +39,7 @@ class LocalConsumerIntegrationTest {
     static final String QUEUE = "FERIZY.DOCK_SHIP.BRANCH.001.HARBOR.010";
     static final String ERROR_QUEUE = "FERIZY.DOCK_SHIP.ERROR.BRANCH.001.HARBOR.010";
     static final LocalDateTime T0 = LocalDateTime.of(2026, 12, 8, 10, 0, 0);
-
-    @Container
-    static final MySQLContainer<?> mysql = new MySQLContainer<>("mysql:8.0").withDatabaseName("Core_ticketing");
+    static final OracleTestDatabase.Schema DB = OracleTestDatabase.schema("T_LOCAL_CON");
 
     @Container
     static final GenericContainer<?> artemis = new GenericContainer<>("apache/activemq-artemis:2.31.2")
@@ -52,16 +49,9 @@ class LocalConsumerIntegrationTest {
 
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry r) {
-        r.add("spring.datasource.url", mysql::getJdbcUrl);
-        r.add("spring.datasource.username", mysql::getUsername);
-        r.add("spring.datasource.password", mysql::getPassword);
-        r.add("spring.sql.init.mode", () -> "always");
-        r.add("spring.sql.init.schema-locations", () -> "classpath:test-dock-ship-schema.sql,"
-                + "classpath:db/migration/V1__create_integration_inbox.sql,"
-                + "classpath:db/migration/V2__add_sync_state_and_inbox_error.sql");
+        OracleTestDatabase.register(r, DB, OracleTestDatabase.ALL_SCRIPTS);
         r.add("site.branch-id", () -> "1");
         r.add("site.harbor-id", () -> "10");
-        r.add("sync.queue", () -> QUEUE);
         r.add("sync.error-queue", () -> ERROR_QUEUE);
         r.add("sync.listener-concurrency", () -> "4-4");
         r.add("jms.jndi.initial-context-factory", () -> "org.apache.activemq.artemis.jndi.ActiveMQInitialContextFactory");
@@ -100,7 +90,14 @@ class LocalConsumerIntegrationTest {
     }
 
     Map<String, Object> row(String id) {
-        return jdbc.queryForMap("SELECT * FROM dock_ship WHERE id=?", id);
+        Map<String, Object> m = jdbc.queryForMap("SELECT * FROM dock_ship WHERE id=?", id);
+        if (m.get("approve_manifest") instanceof Number n) {
+            m.put("approve_manifest", n.intValue());
+        }
+        if (m.get("tootlip") instanceof Number n) {
+            m.put("tootlip", n.intValue());
+        }
+        return m;
     }
 
     void awaitInbox(String eventId, String status) {
@@ -122,7 +119,7 @@ class LocalConsumerIntegrationTest {
 
         Map<String, Object> r = row(id);
         assertThat(r.get("gs_regu")).isEqualTo("A");
-        assertThat(((BigDecimal) r.get("dock_price"))).isEqualByComparingTo("1250000.00");
+        assertThat(new BigDecimal(String.valueOf(r.get("dock_price")))).isEqualByComparingTo("1250000.00");
         assertThat(jdbc.queryForObject("SELECT last_event_id FROM integration_sync_state WHERE aggregate_id=?", String.class, id))
                 .isEqualTo(e.eventId());
     }
@@ -175,6 +172,38 @@ class LocalConsumerIntegrationTest {
         Map<String, Object> r = row(id);
         assertThat(r.get("gs_regu")).isEqualTo("B");
         assertThat(r.get("id_pkk")).isEqualTo("PKK-123");
+    }
+
+    @Test
+    void manifestDocumentUrlApproveManifestAndTootlipAreSynchronized() throws Exception {
+        String id = uniqueId();
+        DockShipPayload first = new DockShipPayload(
+                id, 1, 10, BigInteger.valueOf(1001), 25, 4, new BigDecimal("1250000.00"),
+                new BigDecimal("850.50"), 1, new BigDecimal("425000.00"), 0, "1", "A", null, T0, T0.minusHours(1),
+                null, null, null, T0, null, null, T0.plusMinutes(1),
+                "https://files.example/manifest-1.pdf", Boolean.TRUE, Boolean.TRUE);
+        DockShipEvent firstEvent = event(first, T0.plusSeconds(1));
+        send(firstEvent);
+        awaitInbox(firstEvent.eventId(), "SUCCESS");
+
+        Map<String, Object> inserted = row(id);
+        assertThat(inserted.get("manifest_document_url")).isEqualTo("https://files.example/manifest-1.pdf");
+        assertThat(inserted.get("approve_manifest")).isIn(1, true);
+        assertThat(inserted.get("tootlip")).isIn(1, true);
+
+        DockShipPayload second = new DockShipPayload(
+                id, 1, 10, BigInteger.valueOf(1001), 25, 4, new BigDecimal("1250000.00"),
+                new BigDecimal("850.50"), 1, new BigDecimal("425000.00"), 0, "1", "B", null, T0, T0.minusHours(1),
+                null, null, null, T0.plusMinutes(2), null, null, T0.plusMinutes(3),
+                "https://files.example/manifest-2.pdf", Boolean.FALSE, Boolean.FALSE);
+        DockShipEvent secondEvent = event(second, T0.plusMinutes(2));
+        send(secondEvent);
+        awaitInbox(secondEvent.eventId(), "SUCCESS");
+
+        Map<String, Object> updated = row(id);
+        assertThat(updated.get("manifest_document_url")).isEqualTo("https://files.example/manifest-2.pdf");
+        assertThat(updated.get("approve_manifest")).isIn(0, false);
+        assertThat(updated.get("tootlip")).isIn(0, false);
     }
 
     @Test

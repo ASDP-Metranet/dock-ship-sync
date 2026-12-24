@@ -9,8 +9,8 @@ import java.time.LocalDateTime;
 import org.springframework.jdbc.core.RowMapper;
 
 /**
- * Konversi tipe dibuat toleran terhadap perilaku MySQL Connector/J: TINYINT(1)/BIT(1) dikembalikan
- * sebagai Boolean (tinyInt1isBit=true secara default) dan INT UNSIGNED sebagai Long.
+ * Konversi tipe dibuat toleran terhadap hasil driver Oracle JDBC: kolom NUMBER dikembalikan sebagai BigDecimal
+ * (termasuk NUMBER(1) untuk flag boolean dan NUMBER(3)/NUMBER(10) untuk kolom integer).
  */
 public class DockShipRowMapper implements RowMapper<DockShipPayload> {
     @Override
@@ -58,10 +58,10 @@ public class DockShipRowMapper implements RowMapper<DockShipPayload> {
             try {
                 return Math.toIntExact(n.longValue());
             } catch (ArithmeticException e) {
-                throw new SQLException("Nilai kolom " + name + " melebihi rentang Integer: " + n, e);
+                throw new RowContentException("Nilai kolom " + name + " melebihi rentang Integer: " + n, e);
             }
         }
-        throw new SQLException("Tipe kolom " + name + " tidak didukung: " + v.getClass().getName());
+        throw new RowContentException("Tipe kolom " + name + " tidak didukung: " + v.getClass().getName());
     }
 
     static Boolean bool(ResultSet r, String name) throws SQLException {
@@ -74,6 +74,6 @@ public class DockShipRowMapper implements RowMapper<DockShipPayload> {
             return false;
         }
         if (v instanceof String s) return "1".equals(s.trim()) || "true".equalsIgnoreCase(s.trim());
-        throw new SQLException("Tipe kolom " + name + " tidak didukung: " + v.getClass().getName());
+        throw new RowContentException("Tipe kolom " + name + " tidak didukung: " + v.getClass().getName());
     }
 }

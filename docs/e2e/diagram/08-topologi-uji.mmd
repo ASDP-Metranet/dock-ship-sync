@@ -1,0 +1,30 @@
+%%{init: {'themeVariables': {'fontSize': '20px'}}}%%
+flowchart TB
+    subgraph Host["Mesin Uji (macOS + Docker Desktop)"]
+        direction TB
+        Harness["Skrip Harness\n.e2e/staging/*.sh"]
+        subgraph Compose["Docker Compose (project dss-e2e)"]
+            direction LR
+            Pub["cloud-publisher\neclipse-temurin:17-jre\n+ tibjms-10.2.1.jar"]
+            Con["local-consumer\neclipse-temurin:17-jre\n+ tibjms-10.2.1.jar"]
+            LocDB[("local-oracle\nOracle Free 23ai\n23.26.4.0.0")]
+            Con --> LocDB
+        end
+        Harness -->|docker compose & sqlplus| Compose
+    end
+
+    VPN["Koneksi VPN Internal"]
+
+    subgraph ASDP["Lingkungan Staging / Dev ASDP"]
+        direction LR
+        DevDB[("DB Dev Oracle\n23.26.3.0.0\n(peran DB Cloud)")]
+        EMS["TIBCO EMS Staging\n(mode langsung)\nQueue 001/123"]
+    end
+
+    Pub --> VPN
+    Con --> VPN
+    LocDB -.->|sqlplus harness| VPN
+    VPN --> DevDB
+    VPN --> EMS
+    Pub -.->|publish| EMS
+    EMS -.->|consume| Con

@@ -3,14 +3,34 @@ spring:
     url: ${SPRING_DATASOURCE_URL}
     username: ${SPRING_DATASOURCE_USERNAME}
     password: ${SPRING_DATASOURCE_PASSWORD}
+    hikari:
+      connection-init-sql: ALTER SESSION SET NLS_SORT=BINARY NLS_COMP=BINARY
   jackson:
     property-naming-strategy: SNAKE_CASE
 jms:
+  connection-factory-class: ${JMS_CONNECTION_FACTORY_CLASS:}
+  server-url: ${JMS_SERVER_URL:}
+  username: ${JMS_USERNAME:}
+  password: ${JMS_PASSWORD:}
   jndi:
-    initial-context-factory: ${JMS_JNDI_INITIAL_CONTEXT_FACTORY}
-    provider-url: ${JMS_JNDI_PROVIDER_URL}
-    connection-factory: ${JMS_JNDI_CONNECTION_FACTORY}
+    initial-context-factory: ${JMS_JNDI_INITIAL_CONTEXT_FACTORY:}
+    provider-url: ${JMS_JNDI_PROVIDER_URL:}
+    connection-factory: ${JMS_JNDI_CONNECTION_FACTORY:}
+    extra-properties-file: ${JMS_JNDI_EXTRA_PROPERTIES_FILE:}
 sync:
   publisher-delay-ms: ${PUBLISHER_DELAY_MS:1000}
   processing-timeout-seconds: ${PUBLISHER_PROCESSING_TIMEOUT_SECONDS:300}
   stuck-check-delay-ms: ${PUBLISHER_STUCK_CHECK_DELAY_MS:60000}
+  # Kiriman gagal yang mencapai batas ini berstatus FAILED dan tidak dikirim ulang otomatis.
+  max-retries: ${PUBLISHER_MAX_RETRIES:20}
+  # Aplikasi gagal start bila zona waktu JVM berbeda dari nilai ini (jalankan dengan -Duser.timezone=Asia/Jakarta).
+  expected-time-zone: ${SYNC_EXPECTED_TIME_ZONE:Asia/Jakarta}
+  scheduling:
+    enabled: ${SYNC_SCHEDULING_ENABLED:true}
+  poller:
+    enabled: ${POLLER_ENABLED:true}
+    delay-ms: ${POLLER_DELAY_MS:5000}
+    lag-seconds: ${POLLER_LAG_SECONDS:10}
+    batch-size: ${POLLER_BATCH_SIZE:500}
+  resync:
+    batch-size: ${RESYNC_BATCH_SIZE:500}

@@ -1,0 +1,18 @@
+%%{init: {'themeVariables': {'fontSize': '20px'}}}%%
+sequenceDiagram
+    participant App as Aplikasi Tiket
+    participant CDB as DB Cloud
+    participant Poll as Poller
+    participant Pub as OutboxPublisher
+    participant EMS as TIBCO EMS
+
+    App->>CDB: INSERT / UPDATE dock_ship
+    Note over CDB: Trigger trg_dock_ship_updated_at isi updated_at WIB saat UPDATE
+    Poll->>CDB: SELECT FOR UPDATE integration_poll_checkpoint
+    Poll->>CDB: SELECT dock_ship (keyset + lag)
+    Poll->>CDB: INSERT integration_outbox (status=PENDING)
+    Poll->>CDB: UPDATE integration_poll_checkpoint
+
+    Pub->>CDB: UPDATE integration_outbox SET status=PROCESSING
+    Pub->>EMS: convertAndSend(queue pelabuhan)
+    Pub->>CDB: UPDATE integration_outbox SET status=PUBLISHED

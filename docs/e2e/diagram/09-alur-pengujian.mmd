@@ -1,0 +1,13 @@
+%%{init: {'themeVariables': {'fontSize': '20px'}}}%%
+flowchart TB
+    subgraph Baris1["Tahap Persiapan dan Eksekusi"]
+        direction LR
+        P1["1. Preflight\npreflight.sh"] --> P2["2. Verifikasi Migrasi\ndev & local"] --> P3["3. Build & Start\nconsumer & publisher"] --> P4["4. Skenario S1-S11\nscenario.sh & check.sh"]
+    end
+
+    subgraph Baris2["Tahap Observasi, Penilaian, dan Bersih-Bersih"]
+        direction LR
+        P5["5. PROBE-DBLOKAL\nDB lokal mati ~30 dtk"] --> P6["6. Penilaian Akhir\ncheck.sh --save (14/14)"] --> P7["7. Bersih-Bersih\ncleanup.sh & apps.sh down"]
+    end
+
+    Baris1 --> Baris2
