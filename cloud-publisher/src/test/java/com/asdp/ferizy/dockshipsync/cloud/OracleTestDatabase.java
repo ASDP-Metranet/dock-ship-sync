@@ -25,7 +25,9 @@ public final class OracleTestDatabase {
             + "classpath:db/migration/V3__create_integration_poll_error.sql,"
             + "classpath:db/migration/V4__add_dock_ship_updated_at_index.sql,"
             + "classpath:db/migration/V5__create_dock_ship_updated_at_trigger.sql,"
-            + "classpath:db/migration/V6__widen_dock_ship_branch_harbor.sql";
+            + "classpath:db/migration/V6__widen_dock_ship_branch_harbor.sql,"
+            + "classpath:db/migration/V7__add_outbox_source_changed_at.sql,"
+            + "classpath:db/migration/V8__default_dock_ship_created_at.sql";
 
     private static final OracleContainer ORACLE = new OracleContainer(IMAGE)
             .withEnv("TZ", "Asia/Jakarta");
