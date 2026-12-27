@@ -106,6 +106,7 @@ Aturan:
 | `POLLER_DELAY_MS` | tidak | `5000` | `sync.poller.delay-ms` |
 | `POLLER_LAG_SECONDS` | tidak | `10` | `sync.poller.lag-seconds` |
 | `POLLER_BATCH_SIZE` | tidak | `500` | `sync.poller.batch-size` |
+| `POLLER_RESCAN_SECONDS` | tidak | `300` | `sync.poller.rescan-seconds` (jendela baca ulang di belakang checkpoint; `0` = mati) |
 | `RESYNC_BATCH_SIZE` | tidak | `500` | `sync.resync.batch-size` |
 
 ### 4.2 local-consumer
@@ -163,6 +164,8 @@ Jalankan berurutan lewat `sqlplus` pada schema target:
 5. `cloud-publisher/src/main/resources/db/migration/V4__add_dock_ship_updated_at_index.sql` (koordinasikan dengan DBA di produksi)
 6. `cloud-publisher/src/main/resources/db/migration/V5__create_dock_ship_updated_at_trigger.sql` (hanya cloud; perlu persetujuan DBA dan pemilik aplikasi tiket di produksi)
 7. `cloud-publisher/src/main/resources/db/migration/V6__widen_dock_ship_branch_harbor.sql` (memperlebar `branch_id` dan `harbor_id` ke `NUMBER(10)` serta compile ulang trigger)
+8. `cloud-publisher/src/main/resources/db/migration/V7__add_outbox_source_changed_at.sql` (menambah kolom `source_changed_at` dan indeks pada `integration_outbox`)
+9. `cloud-publisher/src/main/resources/db/migration/V8__default_dock_ship_created_at.sql` (memberi default jam WIB pada `dock_ship.created_at` tanpa `NOT NULL`)
 
 Contoh menjalankan satu file via `sqlplus` (password lewat stdin, bukan argumen perintah):
 
@@ -202,7 +205,7 @@ mvn clean verify
 
 Hasil: `cloud-publisher/target/cloud-publisher-0.1.0-SNAPSHOT.jar` dan `local-consumer/target/local-consumer-0.1.0-SNAPSHOT.jar`.
 
-`verify` menjalankan 111 test (shared-contract 10, cloud-publisher 65, local-consumer 36) terhadap Oracle Free 23ai (`gvenzl/oracle-free:23-slim-faststart`) dan ActiveMQ Artemis lewat Testcontainers.
+`verify` menjalankan 117 test (shared-contract 10, cloud-publisher 71, local-consumer 36) terhadap Oracle Free 23ai (`gvenzl/oracle-free:23-slim-faststart`) dan ActiveMQ Artemis lewat Testcontainers.
 
 Build tanpa test:
 
