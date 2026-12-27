@@ -74,7 +74,7 @@ public class DockShipResyncService {
                         request.branchId(), request.harborId(), batchSize);
             }
             return jdbc.queryForList(
-                    "SELECT id FROM dock_ship WHERE branch_id = ? AND harbor_id = ? AND updated_at >= ? ORDER BY id FETCH FIRST ? ROWS ONLY",
+                    "SELECT id FROM dock_ship WHERE branch_id = ? AND harbor_id = ? AND COALESCE(updated_at, created_at) >= ? ORDER BY id FETCH FIRST ? ROWS ONLY",
                     String.class,
                     request.branchId(), request.harborId(), Timestamp.valueOf(request.updatedSince()), batchSize);
         }
@@ -85,7 +85,7 @@ public class DockShipResyncService {
                     request.branchId(), request.harborId(), lastId, batchSize);
         }
         return jdbc.queryForList(
-                "SELECT id FROM dock_ship WHERE branch_id = ? AND harbor_id = ? AND id > ? AND updated_at >= ? ORDER BY id FETCH FIRST ? ROWS ONLY",
+                "SELECT id FROM dock_ship WHERE branch_id = ? AND harbor_id = ? AND id > ? AND COALESCE(updated_at, created_at) >= ? ORDER BY id FETCH FIRST ? ROWS ONLY",
                 String.class,
                 request.branchId(), request.harborId(), lastId, Timestamp.valueOf(request.updatedSince()), batchSize);
     }
