@@ -281,6 +281,10 @@ Checkpoint dikunci `SELECT ... FOR UPDATE`. Poller menunda baris lebih baru dari
 
 **Baris rusak.** Baris `dock_ship` yang isinya gagal dipetakan dicatat ke `integration_poll_error` dan dilewati tanpa menghentikan batch. Perbaiki datanya lalu jalankan resync untuk id tersebut.
 
+**Baca ulang.** Setelah checkpoint maju, setiap jalur membaca ulang baris di belakang checkpoint yang berubah dalam jendela `POLLER_LAG_SECONDS + POLLER_RESCAN_SECONDS` dan belum ada di outbox dengan `source_changed_at` yang sama. Dengan begitu, transaksi yang commit lebih lambat dari lag tetap terkirim, tanpa duplikat. Isi `POLLER_RESCAN_SECONDS=0` untuk mematikannya.
+
+**Baris tanpa tanggal.** Baris yang `updated_at` dan `created_at`-nya sama-sama kosong tidak bisa dibaca kedua jalur. Baris seperti ini dicatat sekali di `integration_poll_error` dengan `poller_name = 'dock_ship_no_date'`; kirim lewat resync per id.
+
 ### 9.1 Resync / initial load
 
 ```bash
@@ -291,7 +295,7 @@ java -Duser.timezone=Asia/Jakarta -Dloader.path=lib/ -cp cloud-publisher-0.1.0-S
 # atau satu ID: --sync.resync.enabled=true --sync.resync.dock-ship-id=<id>
 ```
 
-Mode resync menonaktifkan JMS dan scheduler, menyisipkan event ke `integration_outbox`, lalu keluar dengan exit code `0` bila berhasil.
+Mode resync menonaktifkan JMS dan scheduler, menyisipkan event ke `integration_outbox`, lalu keluar dengan exit code `0` bila berhasil. Opsi `updated-since` menyaring dengan `COALESCE(updated_at, created_at)`, sehingga baris yang belum pernah diubah ikut terkirim.
 
 ---
 
