@@ -1,0 +1,48 @@
+%%{init: {'themeVariables': {'fontSize': '20px'}}}%%
+flowchart TB
+    subgraph Cloud["Sisi Cloud"]
+        direction TB
+        App["Aplikasi Tiket"]
+        CDB[("DB Cloud Oracle 23ai\ndock_ship + tabel integrasi")]
+        Pub["cloud-publisher\nPoller, OutboxPublisher, Resync CLI"]
+        App -->|INSERT / UPDATE| CDB
+        CDB --> Pub
+        Pub -->|Outbox PENDING / PUBLISHED| CDB
+    end
+
+    subgraph EMS["TIBCO EMS"]
+        direction LR
+        subgraph QA["Queue Pelabuhan 001/010"]
+            direction TB
+            Q1["FERIZY.DOCK_SHIP\n.BRANCH.001.HARBOR.010"]
+            QE1["FERIZY.DOCK_SHIP.ERROR\n.BRANCH.001.HARBOR.010"]
+        end
+        subgraph QB["Queue Pelabuhan 1011/348"]
+            direction TB
+            Q2["FERIZY.DOCK_SHIP\n.BRANCH.1011.HARBOR.348"]
+            QE2["FERIZY.DOCK_SHIP.ERROR\n.BRANCH.1011.HARBOR.348"]
+        end
+    end
+
+    subgraph Ports["Sisi Pelabuhan"]
+        direction LR
+        subgraph PortA["Pelabuhan 001/010"]
+            direction TB
+            ConA["local-consumer\nSITE_BRANCH_ID=1\nSITE_HARBOR_ID=10"]
+            LDBA[("DB Pelabuhan Oracle 23ai\ndock_ship, inbox, sync_state")]
+            ConA -->|MERGE + inbox| LDBA
+        end
+        subgraph PortB["Pelabuhan 1011/348"]
+            direction TB
+            ConB["local-consumer\nSITE_BRANCH_ID=1011\nSITE_HARBOR_ID=348"]
+            LDBB[("DB Pelabuhan Oracle 23ai\ndock_ship, inbox, sync_state")]
+            ConB -->|MERGE + inbox| LDBB
+        end
+    end
+
+    Pub --> Q1
+    Pub --> Q2
+    Q1 --> ConA
+    ConA -.->|REJECTED| QE1
+    Q2 --> ConB
+    ConB -.->|REJECTED| QE2

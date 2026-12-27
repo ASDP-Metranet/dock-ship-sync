@@ -1,0 +1,12 @@
+%%{init: {'themeVariables': {'fontSize': '20px'}, 'flowchart': {'wrappingWidth': 380}}}%%
+flowchart TB
+    subgraph Port["Alur Data Sisi Pelabuhan"]
+        EMS[["1. TIBCO EMS\nQueue pelabuhan"]]
+        Con["2. local-consumer\nvalidasi branch_id & harbor_id,\ncek inbox & sync_state"]
+        Rej["REJECTED di integration_inbox\n+ opsional queue error"]
+        Merge["3. MERGE INTO dock_ship\nCOALESCE lindungi kolom manifest lokal"]
+        LDB[("4. DB Pelabuhan\ndock_ship + inbox SUCCESS\nlalu commit & acknowledge EMS")]
+        EMS --> Con
+        Con -->|ditolak| Rej
+        Con -->|valid & terbaru| Merge --> LDB
+    end
