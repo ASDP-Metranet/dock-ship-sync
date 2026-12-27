@@ -1,0 +1,13 @@
+%%{init: {'themeVariables': {'fontSize': '20px'}}}%%
+flowchart TB
+    subgraph R1["Tahap Persiapan Infrastruktur"]
+        direction LR
+        S1["1. DB Cloud\nDDL + V1-V8"] --> S2["2. DB Pelabuhan\nDDL + V1-V3"] --> S3["3. TIBCO EMS\nBuat queue utama & error"]
+    end
+
+    subgraph R2["Tahap Menjalankan dan Verifikasi"]
+        direction LR
+        S4["4. Start local-consumer\ndi tiap pelabuhan"] --> S5["5. Start cloud-publisher\ndi sisi cloud"] --> S6["6. Resync per pelabuhan\n(initial load)"] --> S7["7. Verifikasi\noutbox, inbox, checksum"]
+    end
+
+    R1 --> R2

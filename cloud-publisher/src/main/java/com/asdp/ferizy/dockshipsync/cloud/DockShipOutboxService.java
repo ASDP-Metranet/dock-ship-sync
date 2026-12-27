@@ -3,10 +3,13 @@ package com.asdp.ferizy.dockshipsync.cloud;
 import com.asdp.ferizy.dockshipsync.contract.*;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.sql.Timestamp;
+import java.sql.Types;
 import java.time.LocalDateTime;
 import java.util.UUID;
 import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.SqlParameterValue;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -14,8 +17,8 @@ import org.springframework.transaction.annotation.Transactional;
 public class DockShipOutboxService {
     private static final String NOW_WIB = "CAST(SYSTIMESTAMP AT TIME ZONE 'Asia/Jakarta' AS TIMESTAMP(0))";
     private static final String INSERT_OUTBOX =
-            "INSERT INTO integration_outbox(event_id,aggregate_id,branch_id,harbor_id,destination_queue,payload,status,created_at,next_attempt_at) "
-                    + "VALUES(?,?,?,?,?,?,'PENDING'," + NOW_WIB + "," + NOW_WIB + ")";
+            "INSERT INTO integration_outbox(event_id,aggregate_id,branch_id,harbor_id,destination_queue,payload,status,created_at,next_attempt_at,source_changed_at) "
+                    + "VALUES(?,?,?,?,?,?,'PENDING'," + NOW_WIB + "," + NOW_WIB + ",?)";
 
     /** Event yang sudah dipetakan dan diserialisasi, siap ditulis ke outbox oleh {@link #enqueuePrepared}. */
     public record PreparedEvent(String eventId, String dockShipId, DockShipPayload data, String payloadJson) {}
@@ -28,7 +31,7 @@ public class DockShipOutboxService {
         String eventId=UUID.randomUUID().toString();
         DockShipEvent event=new DockShipEvent(eventId, DockShipEvent.CURRENT_SCHEMA_VERSION, type, dockShipId, LocalDateTime.now(), data.updatedAt(), data);
         try {
-            jdbc.update(INSERT_OUTBOX, eventId,dockShipId,data.branchId(),data.harborId(),router.destination(data.branchId(),data.harborId()),json.writeValueAsString(event));
+            jdbc.update(INSERT_OUTBOX, eventId,dockShipId,data.branchId(),data.harborId(),router.destination(data.branchId(),data.harborId()),json.writeValueAsString(event),sourceChangedAt(data));
             return eventId;
         } catch (Exception e) { throw new IllegalStateException("Gagal membuat outbox dock_ship",e); }
     }
@@ -65,8 +68,13 @@ public class DockShipOutboxService {
         DockShipPayload data = prepared.data();
         try {
             jdbc.update(INSERT_OUTBOX, prepared.eventId(), prepared.dockShipId(), data.branchId(), data.harborId(),
-                    router.destination(data.branchId(), data.harborId()), prepared.payloadJson());
+                    router.destination(data.branchId(), data.harborId()), prepared.payloadJson(), sourceChangedAt(data));
             return prepared.eventId();
         } catch (Exception e) { throw new IllegalStateException("Gagal membuat outbox dock_ship",e); }
+    }
+
+    private static SqlParameterValue sourceChangedAt(DockShipPayload data) {
+        LocalDateTime changed = data.updatedAt() != null ? data.updatedAt() : data.createdAt();
+        return new SqlParameterValue(Types.TIMESTAMP, changed == null ? null : Timestamp.valueOf(changed));
     }
 }

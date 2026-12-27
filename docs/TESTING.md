@@ -16,9 +16,9 @@ Testing dibagi tiga tahap:
 
 ### Langkah
 1. Jalankan `mvn -B clean verify` dari root repositori.
-2. Hasil yang diharapkan: `BUILD SUCCESS`, 111 test lulus (32 tes penerimaan), 0 error, 0 failure:
+2. Hasil yang diharapkan: `BUILD SUCCESS`, 117 test lulus (38 tes penerimaan), 0 error, 0 failure:
    - `shared-contract`: 10 test (`DockShipQueueNameTest`, `JndiEnvironmentTest`, `DirectConnectionFactoryTest`).
-   - `cloud-publisher`: 65 test (unit, integrasi Oracle Free 23ai + Artemis, dan 22 tes penerimaan termasuk `DirectConnectionModeAcceptanceTest`, `OracleUpdatedAtTriggerAcceptanceTest`, `OracleKeysetOrderAcceptanceTest`, `OracleMigrationIdempotencyAcceptanceTest`, `BranchFourDigitAcceptanceTest`, `WidenBranchHarborMigrationAcceptanceTest`).
+   - `cloud-publisher`: 71 test (unit, integrasi Oracle Free 23ai + Artemis, dan 28 tes penerimaan termasuk `DirectConnectionModeAcceptanceTest`, `OracleUpdatedAtTriggerAcceptanceTest`, `OracleKeysetOrderAcceptanceTest`, `OracleMigrationIdempotencyAcceptanceTest`, `BranchFourDigitAcceptanceTest`, `WidenBranchHarborMigrationAcceptanceTest`, `LateCommitRescanAcceptanceTest`, `RescanDisabledAcceptanceTest`, `NoDateRowAcceptanceTest`, `ResyncUpdatedSinceAcceptanceTest`, `OutboxSourceChangedMigrationAcceptanceTest`).
    - `local-consumer`: 36 test (unit, integrasi Oracle Free 23ai + Artemis, dan 10 tes penerimaan termasuk `LocalDirectConnectionModeAcceptanceTest`, `LocalOracleUpsertAcceptanceTest`, `LocalOracleMigrationIdempotencyAcceptanceTest`, `BranchFourDigitLocalAcceptanceTest`, `WidenBranchHarborLocalMigrationAcceptanceTest`).
 3. Bila gagal, periksa laporan di `*/target/surefire-reports/`.
 

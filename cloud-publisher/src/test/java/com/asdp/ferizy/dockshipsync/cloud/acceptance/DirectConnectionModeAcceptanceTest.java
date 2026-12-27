@@ -48,7 +48,10 @@ class DirectConnectionModeAcceptanceTest {
                 "db/migration/V2__create_integration_poll_checkpoint.sql",
                 "db/migration/V3__create_integration_poll_error.sql",
                 "db/migration/V4__add_dock_ship_updated_at_index.sql",
-                "db/migration/V5__create_dock_ship_updated_at_trigger.sql");
+                "db/migration/V5__create_dock_ship_updated_at_trigger.sql",
+                "db/migration/V6__widen_dock_ship_branch_harbor.sql",
+                "db/migration/V7__add_outbox_source_changed_at.sql",
+                "db/migration/V8__default_dock_ship_created_at.sql");
     }
 
     private static String brokerUrl() {

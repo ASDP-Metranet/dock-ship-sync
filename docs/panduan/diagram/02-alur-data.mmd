@@ -1,0 +1,14 @@
+%%{init: {'themeVariables': {'fontSize': '20px'}, 'flowchart': {'wrappingWidth': 380}}}%%
+flowchart TB
+    subgraph Cloud["Alur Data Sisi Cloud"]
+        App["1. Aplikasi Tiket\nINSERT / UPDATE dock_ship"]
+        Trg["2. Trigger trg_dock_ship_updated_at\nisi updated_at WIB saat UPDATE"]
+        Poller["3. DockShipChangePoller\n2 jalur + baca ulang (POLLER_RESCAN_SECONDS)"]
+        PollErr[("integration_poll_error\nbaris rusak & dock_ship_no_date")]
+        Outbox[("4. integration_outbox\nPENDING + source_changed_at")]
+        Pub["5. OutboxPublisher\nkirim JSON ke queue pelabuhan"]
+        EMS[["6. TIBCO EMS\nFERIZY.DOCK_SHIP.BRANCH.BBB.HARBOR.HHH"]]
+        App --> Trg --> Poller
+        Poller -->|bermasalah| PollErr
+        Poller -->|valid| Outbox --> Pub --> EMS
+    end

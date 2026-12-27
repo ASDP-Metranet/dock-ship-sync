@@ -19,6 +19,7 @@ flowchart LR
 | 4 | Siapkan queue `FERIZY.DOCK_SHIP.BRANCH.%03d.HARBOR.%03d` dan queue error-nya untuk semua pasangan cabang–pelabuhan produksi, termasuk kode 4 digit (mis. `BRANCH.1011`). | Admin TIBCO EMS | Saat ini baru queue pelabuhan uji `001/123` yang dibuat di staging. |
 | 5 | Perbaiki pengecekan memori di `.e2e/staging/rehearsal.sh`: cek memori Docker yang tersisa, bukan total. | Tim kita | Latihan sempat gagal karena Artemis kena OOM saat container proyek lain ikut berjalan, padahal pengecekan total (≥ 6 GiB) lolos. |
 | 6 | Konfirmasi verifikasi silang oleh Gemini untuk TASK-1-a dan TASK-2-a s.d. 2-e. | Akbar | Task itu dikerjakan Claude Code; hasil verifikasi silangnya belum tercatat. |
+| 7 | Putuskan perlu tidaknya resync berkala sebagai jaring pengaman di luar baca ulang `POLLER_RESCAN_SECONDS`. | Tim kita | Baca ulang hanya menangkap transaksi yang commit dalam jendela `lag + rescan`; transaksi lebih lama atau gangguan panjang tetap butuh resync, belum diputuskan apakah perlu dijadwalkan rutin. |
 
 Catatan lingkungan:
 - Oracle dev ASDP melaporkan versi `23.26.3.0.0`, sedangkan test otomatis memakai Oracle Free 23ai (`gvenzl/oracle-free:23-slim-faststart`). Semua test dan e2e lulus di keduanya.

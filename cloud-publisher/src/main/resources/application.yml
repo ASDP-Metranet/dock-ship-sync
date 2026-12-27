@@ -32,5 +32,7 @@ sync:
     delay-ms: ${POLLER_DELAY_MS:5000}
     lag-seconds: ${POLLER_LAG_SECONDS:10}
     batch-size: ${POLLER_BATCH_SIZE:500}
+    # Jendela baca ulang di belakang checkpoint untuk transaksi yang commit terlambat (PLAN-6 K1). 0 = mati.
+    rescan-seconds: ${POLLER_RESCAN_SECONDS:300}
   resync:
     batch-size: ${RESYNC_BATCH_SIZE:500}

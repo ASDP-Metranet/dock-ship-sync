@@ -1,7 +1,7 @@
 #!/bin/bash
 # migrate.sh — verifikasi dan penerapan migrasi Oracle (idempoten).
 #   migrate.sh --verify dev|local     cetak tiap objek ADA/BELUM, baris terakhir BELUM=<n> (read-only)
-#   migrate.sh dev                    terapkan docs/ddl/dock_ship-oracle.sql dan cloud V1–V6 ke DB dev
+#   migrate.sh dev                    terapkan docs/ddl/dock_ship-oracle.sql dan cloud V1–V8 ke DB dev
 #   migrate.sh local                  terapkan docs/ddl/dock_ship-oracle.sql dan lokal V1–V3 ke DB lokal
 set -u
 cd "$(dirname "$0")/../.." || exit 2
@@ -49,6 +49,8 @@ if [ "$target" = dev ]; then
   apply_file dev "$MIG_CLOUD/V4__add_dock_ship_updated_at_index.sql"
   apply_file dev "$MIG_CLOUD/V5__create_dock_ship_updated_at_trigger.sql"
   apply_file dev "$MIG_CLOUD/V6__widen_dock_ship_branch_harbor.sql"
+  apply_file dev "$MIG_CLOUD/V7__add_outbox_source_changed_at.sql"
+  apply_file dev "$MIG_CLOUD/V8__default_dock_ship_created_at.sql"
   verify_objects dev
   exit 0
 fi

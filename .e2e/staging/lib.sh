@@ -308,6 +308,24 @@ db_has_wide_branch() { # $1=dev|local
   return 1
 }
 
+db_has_outbox_source_changed() { # $1=dev|local
+  local own
+  own=$(_owner_of "$1")
+  _count_gt0 "$1" "SELECT COUNT(*) FROM all_tab_columns WHERE owner='$own' AND table_name='INTEGRATION_OUTBOX' AND column_name='SOURCE_CHANGED_AT'"
+}
+
+db_has_outbox_source_changed_index() { # $1=dev|local
+  local own
+  own=$(_owner_of "$1")
+  _count_gt0 "$1" "SELECT COUNT(*) FROM all_indexes WHERE owner='$own' AND index_name='IDX_OUTBOX_SOURCE_CHANGED'"
+}
+
+db_has_created_at_default() { # $1=dev|local
+  local own
+  own=$(_owner_of "$1")
+  _count_gt0 "$1" "SELECT COUNT(*) FROM all_tab_columns WHERE owner='$own' AND table_name='DOCK_SHIP' AND column_name='CREATED_AT' AND default_length > 0"
+}
+
 VO_BELUM=0
 _vo() { # $1=label $2=kode status dari db_has_*
   case "$2" in
@@ -328,6 +346,9 @@ verify_objects() {
     db_has_updated_index dev;                      _vo "indeks IDX_DOCK_SHIP_UPDATED_AT_ID" $?
     db_has_updated_trigger dev;                    _vo "trigger TRG_DOCK_SHIP_UPDATED_AT" $?
     db_has_wide_branch dev;                        _vo "presisi BRANCH_ID/HARBOR_ID = 10" $?
+    db_has_outbox_source_changed dev;              _vo "kolom INTEGRATION_OUTBOX.SOURCE_CHANGED_AT" $?
+    db_has_outbox_source_changed_index dev;        _vo "indeks IDX_OUTBOX_SOURCE_CHANGED" $?
+    db_has_created_at_default dev;                 _vo "default DOCK_SHIP.CREATED_AT" $?
   else
     db_has_table local DOCK_SHIP;                  _vo "tabel DOCK_SHIP" $?
     db_has_table local INTEGRATION_INBOX;          _vo "tabel INTEGRATION_INBOX" $?

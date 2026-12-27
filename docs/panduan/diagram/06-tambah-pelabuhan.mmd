@@ -1,0 +1,13 @@
+%%{init: {'themeVariables': {'fontSize': '20px'}}}%%
+flowchart TB
+    subgraph T1["Persiapan Pelabuhan Baru"]
+        direction LR
+        N1["1. Buat queue utama &\nqueue error di EMS"] --> N2["2. Siapkan DB pelabuhan\n(DDL + lokal V1-V3)"] --> N3["3. Set SITE_BRANCH_ID\n& SITE_HARBOR_ID"]
+    end
+
+    subgraph T2["Aktivasi dan Initial Load"]
+        direction LR
+        N4["4. Jalankan local-consumer\ndengan PropertiesLauncher"] --> N5["5. Jalankan resync\nper pelabuhan"] --> N6["6. Verifikasi inbox\n& checksum 26 kolom"]
+    end
+
+    T1 --> T2

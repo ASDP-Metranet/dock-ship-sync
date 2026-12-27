@@ -1,0 +1,24 @@
+%%{init: {'themeVariables': {'fontSize': '20px'}, 'flowchart': {'wrappingWidth': 380}}}%%
+flowchart LR
+    Start["Gejala gangguan"]
+
+    subgraph Gejala["Identifikasi Gejala"]
+        direction TB
+        G1["Outbox berstatus FAILED"]
+        G2["Ada baris di integration_poll_error"]
+        G3["Data DB pelabuhan tertinggal"]
+        G4["Consumer atau DB pelabuhan mati"]
+    end
+
+    subgraph Tindakan["Tindakan Pemulihan"]
+        direction TB
+        A1["Cek last_error, perbaiki,\nlalu UPDATE status ke RETRY"]
+        A2["dock_ship_no_date: resync per ID;\nbaris rusak: perbaiki lalu resync"]
+        A3["Cek checkpoint & consumer;\njalankan resync per pelabuhan"]
+        A4["Hidupkan DB & consumer;\nresync jika ada pesan terlewat"]
+    end
+
+    Start --> G1 --> A1
+    Start --> G2 --> A2
+    Start --> G3 --> A3
+    Start --> G4 --> A4

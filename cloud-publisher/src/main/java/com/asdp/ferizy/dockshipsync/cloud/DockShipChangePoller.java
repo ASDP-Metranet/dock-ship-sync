@@ -24,7 +24,10 @@ import org.springframework.transaction.support.TransactionTemplate;
 public class DockShipChangePoller {
     public static final String POLLER_NAME = "dock_ship";
     public static final String CREATED_POLLER_NAME = "dock_ship_created";
+    public static final String NO_DATE_POLLER_NAME = "dock_ship_no_date";
     private static final String NOW_WIB = "CAST(SYSTIMESTAMP AT TIME ZONE 'Asia/Jakarta' AS TIMESTAMP(0))";
+    private static final String NO_DATE_ERROR_MESSAGE =
+            "updated_at dan created_at kosong; baris tidak terbaca poller, kirim lewat resync per id";
 
     private static final String SELECT_BY_UPDATED_AT =
             "SELECT id, updated_at AS changed_at, branch_id, harbor_id FROM dock_ship "
@@ -36,6 +39,29 @@ public class DockShipChangePoller {
                     + "WHERE updated_at IS NULL AND created_at <= " + NOW_WIB + " - NUMTODSINTERVAL(?, 'SECOND') "
                     + "  AND (created_at > ? OR (created_at = ? AND id > ?)) "
                     + "ORDER BY created_at, id FETCH FIRST ? ROWS ONLY";
+    private static final String RESCAN_BY_UPDATED_AT =
+            "SELECT d.id, d.updated_at AS changed_at, d.branch_id, d.harbor_id FROM dock_ship d "
+                    + "WHERE d.updated_at > " + NOW_WIB + " - NUMTODSINTERVAL(?, 'SECOND') "
+                    + "  AND (d.updated_at < ? OR (d.updated_at = ? AND d.id <= ?)) "
+                    + "  AND d.branch_id IS NOT NULL AND d.harbor_id IS NOT NULL "
+                    + "  AND NOT EXISTS (SELECT 1 FROM integration_outbox o WHERE o.aggregate_id = d.id AND o.source_changed_at = d.updated_at) "
+                    + "  AND NOT EXISTS (SELECT 1 FROM integration_poll_error e WHERE e.dock_ship_id = d.id AND e.source_changed_at = d.updated_at) "
+                    + "ORDER BY d.updated_at, d.id FETCH FIRST ? ROWS ONLY";
+    private static final String RESCAN_BY_CREATED_AT =
+            "SELECT d.id, d.created_at AS changed_at, d.branch_id, d.harbor_id FROM dock_ship d "
+                    + "WHERE d.updated_at IS NULL "
+                    + "  AND d.created_at > " + NOW_WIB + " - NUMTODSINTERVAL(?, 'SECOND') "
+                    + "  AND (d.created_at < ? OR (d.created_at = ? AND d.id <= ?)) "
+                    + "  AND d.branch_id IS NOT NULL AND d.harbor_id IS NOT NULL "
+                    + "  AND NOT EXISTS (SELECT 1 FROM integration_outbox o WHERE o.aggregate_id = d.id AND o.source_changed_at = d.created_at) "
+                    + "  AND NOT EXISTS (SELECT 1 FROM integration_poll_error e WHERE e.dock_ship_id = d.id AND e.source_changed_at = d.created_at) "
+                    + "ORDER BY d.created_at, d.id FETCH FIRST ? ROWS ONLY";
+    private static final String SELECT_NO_DATE_ROWS =
+            "SELECT d.id FROM dock_ship d "
+                    + "WHERE d.updated_at IS NULL AND d.created_at IS NULL "
+                    + "  AND NOT EXISTS (SELECT 1 FROM integration_poll_error e WHERE e.dock_ship_id = d.id AND e.poller_name = '"
+                    + NO_DATE_POLLER_NAME + "') "
+                    + "ORDER BY d.id FETCH FIRST ? ROWS ONLY";
 
     private static final Logger log = LoggerFactory.getLogger(DockShipChangePoller.class);
 
@@ -44,18 +70,21 @@ public class DockShipChangePoller {
     private final DockShipOutboxService outbox;
     private final int lagSeconds;
     private final int batchSize;
+    private final int rescanSeconds;
 
     public DockShipChangePoller(
             JdbcTemplate jdbc,
             PlatformTransactionManager txManager,
             DockShipOutboxService outbox,
             @Value("${sync.poller.lag-seconds:10}") int lagSeconds,
-            @Value("${sync.poller.batch-size:500}") int batchSize) {
+            @Value("${sync.poller.batch-size:500}") int batchSize,
+            @Value("${sync.poller.rescan-seconds:300}") int rescanSeconds) {
         this.jdbc = jdbc;
         this.tx = new TransactionTemplate(txManager);
         this.outbox = outbox;
         this.lagSeconds = lagSeconds;
         this.batchSize = batchSize;
+        this.rescanSeconds = Math.max(0, rescanSeconds);
     }
 
     @Scheduled(fixedDelayString = "${sync.poller.delay-ms:5000}")
@@ -70,12 +99,13 @@ public class DockShipChangePoller {
         }
     }
 
-    /** Menjalankan kedua jalur dan mengembalikan jumlah event outbox yang dibuat. */
+    /** Menjalankan kedua jalur beserta baca ulang dan deteksi baris tanpa tanggal; mengembalikan jumlah event outbox yang dibuat. */
     public int pollOnce() {
-        return pollStream(POLLER_NAME, SELECT_BY_UPDATED_AT) + pollStream(CREATED_POLLER_NAME, SELECT_BY_CREATED_AT);
+        return pollStream(POLLER_NAME, SELECT_BY_UPDATED_AT, RESCAN_BY_UPDATED_AT, false)
+                + pollStream(CREATED_POLLER_NAME, SELECT_BY_CREATED_AT, RESCAN_BY_CREATED_AT, true);
     }
 
-    private int pollStream(String pollerName, String selectSql) {
+    private int pollStream(String pollerName, String selectSql, String rescanSql, boolean detectNoDate) {
         // Inisialisasi checkpoint di luar transaksi poll agar INSERT tidak bentrok kunci dengan FOR UPDATE.
         try {
             jdbc.update(
@@ -101,38 +131,77 @@ public class DockShipChangePoller {
                             rs.getObject("harbor_id")),
                     lagSeconds, cp.lastUpdatedAt(), cp.lastUpdatedAt(), cp.lastId(), batchSize);
 
-            if (rows.isEmpty()) {
-                return 0;
-            }
-
             int enqueued = 0;
-            for (ChangedRow row : rows) {
-                if (row.branchId() == null || row.harborId() == null) {
-                    log.warn("Melewati baris dock_ship tanpa routing lengkap: poller={}, id={}, changed_at={}",
-                            pollerName, row.id(), row.changedAt());
-                    continue;
+            if (!rows.isEmpty()) {
+                for (ChangedRow row : rows) {
+                    if (row.branchId() == null || row.harborId() == null) {
+                        log.warn("Melewati baris dock_ship tanpa routing lengkap: poller={}, id={}, changed_at={}",
+                                pollerName, row.id(), row.changedAt());
+                        continue;
+                    }
+                    if (enqueueRow(pollerName, row)) {
+                        enqueued++;
+                    }
                 }
-                DockShipOutboxService.PreparedEvent prepared;
-                try {
-                    prepared = outbox.prepareCurrentState(row.id(), DockShipEventType.UPSERT);
-                } catch (RowContentException e) {
-                    recordPollError(pollerName, row, e);
-                    continue;
-                }
-                outbox.enqueuePrepared(prepared);
-                enqueued++;
+
+                ChangedRow last = rows.get(rows.size() - 1);
+                jdbc.update(
+                        "UPDATE integration_poll_checkpoint SET last_updated_at = ?, last_id = ?, updated_at = " + NOW_WIB
+                                + " WHERE poller_name = ?",
+                        last.changedAt(), last.id(), pollerName);
+                cp = new Checkpoint(last.changedAt(), last.id());
             }
 
-            ChangedRow last = rows.get(rows.size() - 1);
-            jdbc.update(
-                    "UPDATE integration_poll_checkpoint SET last_updated_at = ?, last_id = ?, updated_at = " + NOW_WIB
-                            + " WHERE poller_name = ?",
-                    last.changedAt(), last.id(), pollerName);
+            if (rescanSeconds > 0) {
+                List<ChangedRow> rescanRows = jdbc.query(
+                        rescanSql,
+                        (rs, rowNum) -> new ChangedRow(
+                                rs.getString("id"),
+                                rs.getTimestamp("changed_at"),
+                                rs.getObject("branch_id"),
+                                rs.getObject("harbor_id")),
+                        lagSeconds + rescanSeconds, cp.lastUpdatedAt(), cp.lastUpdatedAt(), cp.lastId(), batchSize);
+                for (ChangedRow row : rescanRows) {
+                    if (enqueueRow(pollerName, row)) {
+                        log.info("Baca ulang menemukan baris yang commit terlambat: poller={}, id={}, changed_at={}",
+                                pollerName, row.id(), row.changedAt());
+                        enqueued++;
+                    }
+                }
+            }
+
+            if (detectNoDate) {
+                recordNoDateRows();
+            }
 
             return enqueued;
         });
 
         return count == null ? 0 : count;
+    }
+
+    private boolean enqueueRow(String pollerName, ChangedRow row) {
+        DockShipOutboxService.PreparedEvent prepared;
+        try {
+            prepared = outbox.prepareCurrentState(row.id(), DockShipEventType.UPSERT);
+        } catch (RowContentException e) {
+            recordPollError(pollerName, row, e);
+            return false;
+        }
+        outbox.enqueuePrepared(prepared);
+        return true;
+    }
+
+    /** Mencatat baris dock_ship tanpa updated_at dan created_at sekali ke integration_poll_error (PLAN-6 K4). */
+    private void recordNoDateRows() {
+        List<String> ids = jdbc.queryForList(SELECT_NO_DATE_ROWS, String.class, batchSize);
+        for (String id : ids) {
+            log.warn("Baris dock_ship tanpa updated_at dan created_at tidak terbaca poller: id={}", id);
+            jdbc.update(
+                    "INSERT INTO integration_poll_error(poller_name,dock_ship_id,source_changed_at,error_message,created_at) "
+                            + "VALUES(?,?,NULL,?," + NOW_WIB + ")",
+                    NO_DATE_POLLER_NAME, id, NO_DATE_ERROR_MESSAGE);
+        }
     }
 
     /** Mencatat baris rusak lalu melewatinya; checkpoint tetap maju sehingga baris ini tidak dibaca ulang. */
